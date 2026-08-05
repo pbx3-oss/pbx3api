@@ -15,6 +15,8 @@ class HolidayTimer extends Model
     protected $attributes = [
         'cluster' => 'default',
         'route' => null,
+        'force_mode' => null,
+        'force_dest' => null,
         'stime' => null,
         'etime' => null,
     ];
@@ -27,6 +29,8 @@ class HolidayTimer extends Model
         'cname',
         'description',
         'route',
+        'force_mode',
+        'force_dest',
         'stime',
         'etime',
     ];
