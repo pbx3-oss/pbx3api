@@ -218,13 +218,13 @@ final class VelocityIrsfScanner
             }
         }
 
-        $this->saveState($statePath, [
+        $this->saveState($statePath, array_merge($state, [
             'alerts' => $alerts,
             'updated_at' => $now,
             'last_candidates' => $result['total'],
             'window_minutes' => $t,
             'threshold' => $n,
-        ]);
+        ]));
 
         return $out;
     }
