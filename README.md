@@ -7,7 +7,7 @@
 - **Way forward:** classical install / admin procedure pages and the shipped installers in these repositories.
 - **Optional co-pilot:** if you already use an AI coding agent, start at [AI-assisted operations](https://pbx3-oss.github.io/pbx3-docs/getting-started/ai-assisted/) — same scripts and human gates. Not unattended; **AI is not a panacea**.
 
-Laravel 11 API service for `pbx3`.
+Laravel 12 API service for `pbx3`.
 
 ## Webserver ownership
 
