@@ -20,7 +20,7 @@ Minimum required packages on Ubuntu 24.04:
 
 - `nginx`
 - `php8.3-fpm`
-- Laravel/PHP extensions used by pbx3api (for example: `php8.3-curl`, `php8.3-mbstring`, `php8.3-xml`, `php8.3-sqlite3`, `php8.3-mysql`, `php8.3-zip`, `php8.3-ldap`, `php8.3-gd`)
+- Laravel/PHP extensions used by pbx3api (for example: `php8.3-curl`, `php8.3-mbstring`, `php8.3-xml`, `php8.3-sqlite3`, `php8.3-zip`, `php8.3-ldap`, `php8.3-gd`)
 
 ## Install and enable API site
 

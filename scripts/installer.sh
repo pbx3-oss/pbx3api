@@ -43,7 +43,6 @@ install_runtime_packages() {
         "php${PHP_VERSION}-mbstring" \
         "php${PHP_VERSION}-xml" \
         "php${PHP_VERSION}-sqlite3" \
-        "php${PHP_VERSION}-mysql" \
         "php${PHP_VERSION}-zip" \
         "php${PHP_VERSION}-ldap" \
         "php${PHP_VERSION}-gd"
