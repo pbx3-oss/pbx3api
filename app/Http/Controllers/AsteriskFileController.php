@@ -13,7 +13,6 @@ class AsteriskFileController extends Controller
 {
     /** Filenames that are view-only (not editable) in the UI. */
     private const READONLY_FILES = [
-        'cdr_mysql.conf', 
         'extensions.conf',
         'extensions_presets.conf',
         'extensions_withhold_clid.conf',
