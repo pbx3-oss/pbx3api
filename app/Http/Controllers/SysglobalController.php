@@ -28,6 +28,7 @@ class SysglobalController extends Controller
         'bindaddr' => 'string|nullable',
         'bindport' => 'string|nullable',
         'cosstart' => 'in:ON,OFF',
+        'edomain' => 'nullable|string|max:253',
         'emergency' => 'string|nullable',
         'default_outbound_dialplan' => 'string|nullable',
         'fqdninspect' => 'nullable|string|in:YES,NO',
@@ -89,6 +90,16 @@ class SysglobalController extends Controller
     	$validator = Validator::make($request->all(),$this->updateableColumns);
 
         $validator->after(function ($validator) use ($request) {
+            if ($request->has('edomain') && is_string($request->input('edomain'))) {
+                $ed = trim($request->input('edomain'));
+                if ($ed !== '') {
+                    $isIp = filter_var($ed, FILTER_VALIDATE_IP) !== false;
+                    $isHostname = filter_var($ed, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+                    if (! $isIp && ! $isHostname) {
+                        $validator->errors()->add('edomain', 'Override Public IP must be a valid IP address or hostname (e.g. 203.0.113.10 or pbx.example.com).');
+                    }
+                }
+            }
             if (! $request->has('default_outbound_dialplan')) {
                 return;
             }
