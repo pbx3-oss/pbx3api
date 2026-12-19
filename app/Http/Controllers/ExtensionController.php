@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\EnforcesClusterScope;
 use App\Models\Extension;
+use App\Support\ExtensionPkeyRename;
 use App\Support\ExtLenPolicy;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -214,6 +215,7 @@ class ExtensionController extends Controller
             'devicerec' => 'nullable|in:default,None,Inbound,Outbound,Both',
             'protocol' => 'nullable|in:IPV4,IPV6',
             'ipversion' => 'nullable|in:IPV4,IPV6',
+            'provisionwith' => 'nullable|in:IP,FQDN',
             'vmailfwd' => 'nullable|email',
             'named_call_group' => ['nullable', 'string', 'max:512', 'regex:/^[A-Za-z0-9_,.\- ]*$/'],
             'named_pickup_group' => ['nullable', 'string', 'max:512', 'regex:/^[A-Za-z0-9_,.\- ]*$/'],
@@ -286,6 +288,12 @@ class ExtensionController extends Controller
             }
         } catch (\Throwable $e) {
             // keep default IP
+        }
+        if ($request->filled('provisionwith')) {
+            $requested = strtoupper(trim((string) $request->input('provisionwith')));
+            if (in_array($requested, ['IP', 'FQDN'], true)) {
+                $provisionwith = $requested;
+            }
         }
         $attrs['provisionwith'] = $provisionwith;
 
@@ -844,7 +852,11 @@ class ExtensionController extends Controller
             }
             $currentPkey = (string) $extension->getAttribute('pkey');
             if ($pkeySubmitted !== null && (string) $pkeySubmitted !== $currentPkey) {
-                if ($cluster !== null && Extension::where('pkey', $pkeySubmitted)->where('cluster', $cluster)->where('id', '!=', $extension->id)->exists()) {
+                $aliases = $cluster !== null ? cluster_identifier_aliases($cluster) : [];
+                if ($aliases === [] && $cluster !== null) {
+                    $aliases = [$cluster];
+                }
+                if ($aliases !== [] && Extension::where('pkey', $pkeySubmitted)->whereIn('cluster', $aliases)->where('id', '!=', $extension->id)->exists()) {
                     $validator->errors()->add('pkey', 'The pkey has already been taken in this cluster.');
                 }
             }
@@ -862,6 +874,7 @@ class ExtensionController extends Controller
             return response()->json($validator->errors(), 422);
         }
 
+        $originalPkey = (string) $extension->getAttribute('pkey');
         $originalMac = $extension->getOriginal('macaddr');
         $originalMac = $originalMac !== null && $originalMac !== '' ? preg_replace('/[^0-9a-fA-F]/', '', $originalMac) : null;
 
@@ -961,15 +974,39 @@ class ExtensionController extends Controller
         }
 
         try {
-            if ($extension->isDirty()) {
-                $id = $extension->id;
-                if ($id === null || $id === '') {
-                    return response()->json(['Error' => 'Extension id is missing'], 409);
-                }
-                $dirty = $extension->getDirty();
-                Extension::where('id', $id)->update($dirty);
-                $extension->syncOriginal();
-                set_commit_dirty();
+            $id = $extension->id;
+            if ($id === null || $id === '') {
+                return response()->json(['Error' => 'Extension id is missing'], 409);
+            }
+            $newPkey = trim((string) $extension->getAttribute('pkey'));
+            $pkeyChanged = $newPkey !== '' && $newPkey !== $originalPkey;
+            if ($extension->isDirty() || $pkeyChanged) {
+                DB::transaction(function () use ($extension, $id, $originalPkey, $newPkey, $pkeyChanged) {
+                    if ($pkeyChanged) {
+                        $dvr = trim((string) ($extension->dvrvmail ?? ''));
+                        if ($dvr === '' || $dvr === $originalPkey) {
+                            $extension->dvrvmail = $newPkey;
+                        }
+                    }
+                    if ($extension->isDirty()) {
+                        Extension::where('id', $id)->update($extension->getDirty());
+                        $extension->syncOriginal();
+                    }
+                    if ($pkeyChanged) {
+                        $aliases = cluster_identifier_aliases((string) ($extension->cluster ?? ''));
+                        if ($aliases === []) {
+                            $aliases = [(string) $extension->cluster];
+                        }
+                        $tenantShortuid = cluster_identifier_to_shortuid((string) ($extension->cluster ?? ''));
+                        app(ExtensionPkeyRename::class)->rewriteReferences(
+                            $originalPkey,
+                            $newPkey,
+                            $aliases,
+                            $tenantShortuid
+                        );
+                    }
+                    set_commit_dirty();
+                });
             }
         } catch (\Exception $e) {
             return response()->json(['Error' => $e->getMessage()], 409);
