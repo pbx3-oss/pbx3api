@@ -45,7 +45,7 @@ function pbx3VelocityEnsureIpphoneSchema(): void
         $table->string('id')->primary();
         $table->string('shortuid')->nullable()->unique();
         $table->string('pkey');
-        $table->integer('abstimeout')->default(1440);
+        $table->integer('abstimeout')->nullable();
         $table->string('active')->default('YES');
         $table->string('callbackto')->default('desk');
         $table->string('cellphone')->nullable();

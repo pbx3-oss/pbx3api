@@ -22,9 +22,9 @@ class Extension extends Model
     public $incrementing = false;
     public $timestamps = false;
 
-    // column defaults (schema: sqlite_create_tenant.sql ipphone)
+    // column defaults (schema: sqlite_create_tenant.sql ipphone; explicit null overrides legacy DEFAULT 1440)
     protected $attributes = [
-        'abstimeout' => 1440,
+        'abstimeout' => null,
         'active' => 'YES',
         'callbackto' => 'desk',
         'devicerec' => 'default',
@@ -40,12 +40,13 @@ class Extension extends Model
     /**
      * Mass-assignable (whitelist). Schema: sqlite_create_tenant.sql ipphone.
      * id/shortuid: only set by controller on create (generate_ksuid/generate_shortuid), not from request.
-     * Excludes z_* (system-only) and harvest/system: abstimeout, basemacaddr, devicevendor, devicemodel, firstseen, lastseen, passwd, stealtime, stolen, tls.
+     * Excludes z_* (system-only) and harvest/system: basemacaddr, devicevendor, devicemodel, firstseen, lastseen, passwd, stealtime, stolen, tls.
      */
     protected $fillable = [
         'id',
         'shortuid',
         'pkey',
+        'abstimeout',
         'active',
         'callerid',
         'callbackto',

@@ -30,8 +30,9 @@ class ExtensionController extends Controller
 	use EnforcesClusterScope;
 
 
-	// ipphone table (full_schema.sql). Exclude id, shortuid, z_*. Model guarded: abstimeout, basemacaddr, devicemodel, passwd, etc.
+	// ipphone table (full_schema.sql). Exclude id, shortuid, z_*. Model guarded: basemacaddr, devicemodel, passwd, etc.
 	private $updateableColumns = [
+		'abstimeout' => 'nullable|integer|min:0|max:99999',
 		'active' => 'in:YES,NO',
 		'pkey' => 'string|nullable',
 		'callbackto' => 'in:desk,cell',
@@ -203,6 +204,7 @@ class ExtensionController extends Controller
             'desc' => 'nullable|string|max:255',
             'extensionType' => 'required|in:SIP,WebRTC',
             'macaddr' => 'nullable|regex:/^[0-9a-fA-F]{12}$/',
+            'abstimeout' => 'nullable|integer|min:0|max:99999',
             'active' => 'nullable|in:YES,NO',
             'transport' => 'nullable|in:udp,tcp,tls,wss',
             'callbackto' => 'nullable|in:desk,cell',
@@ -314,6 +316,10 @@ class ExtensionController extends Controller
             $attrs['provision'] = null;
         }
 
+        if ($request->has('abstimeout')) {
+            $ab = $request->input('abstimeout');
+            $attrs['abstimeout'] = ($ab === null || $ab === '') ? null : (int) $ab;
+        }
         if ($request->has('active')) {
             $attrs['active'] = $request->input('active');
         }
@@ -865,6 +871,8 @@ class ExtensionController extends Controller
                     $resolved = cluster_identifier_to_shortuid($value) ?? trim((string) $value);
                     $this->assertClusterAllowed($resolved !== '' ? $resolved : null);
                     $extension->cluster = $resolved;
+                } elseif ($key === 'abstimeout') {
+                    $extension->abstimeout = ($value === null || $value === '') ? null : (int) $value;
                 } elseif ($key === 'pjsip_overlay') {
                     if ($value === null || (is_string($value) && trim($value) === '')) {
                         $extension->pjsip_overlay = null;
