@@ -26,6 +26,7 @@ class AsteriskFileController extends Controller
         'iax_localnet_header.conf',
         'iax_ready_trunks.conf',
         'iax_registrations.conf',
+        'indications.conf',
         'manager.conf',
         'modules.conf',
         'pjsip.conf',
