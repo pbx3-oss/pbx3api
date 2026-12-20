@@ -164,6 +164,22 @@ class TenantController extends Controller
             $tenant->ext_len = ExtLenPolicy::normalize($request->input('ext_len'));
         }
 
+        // Seed tenant syspass from globals at create only. Runtime CAGI / *30*/*31*
+        // then use cluster.syspass; globals.syspass must not participate after create.
+        if (trim((string) ($tenant->syspass ?? '')) === '') {
+            try {
+                $grow = DB::table('globals')->first(['syspass']);
+                if ($grow && isset($grow->syspass) && trim((string) $grow->syspass) !== '') {
+                    $tenant->syspass = (string) $grow->syspass;
+                }
+            } catch (\Throwable $e) {
+                // globals may be missing in tests
+            }
+        }
+        if (trim((string) ($tenant->active ?? '')) === '') {
+            $tenant->active = 'YES';
+        }
+
         $instanceDomain = '';
         try {
             $grow = DB::table('globals')->first(['domain']);
@@ -219,6 +235,11 @@ class TenantController extends Controller
     	$validator = Validator::make($request->all(),$this->updateableColumns);
 
         $validator->after(function ($validator) use ($request, $tenant) {
+            if ($request->has('active')
+                && strtoupper(trim((string) $request->input('active'))) === 'NO'
+                && (string) ($tenant->pkey ?? '') === 'default') {
+                $validator->errors()->add('active', 'The default tenant cannot be set Inactive.');
+            }
             if (! $request->has('ext_len')) {
                 return;
             }

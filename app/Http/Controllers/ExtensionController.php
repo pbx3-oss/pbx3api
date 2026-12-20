@@ -423,7 +423,10 @@ class ExtensionController extends Controller
             }
         }
 
-        return response()->json($this->enrichProvisionFields($extension->fresh()), 201);
+        $created = $extension->fresh();
+        $this->syncSrkTwinAstdb($created);
+
+        return response()->json($this->enrichProvisionFields($created), 201);
     }
 
 /**
@@ -1012,7 +1015,10 @@ class ExtensionController extends Controller
             return response()->json(['Error' => $e->getMessage()], 409);
         }
 
-        return response()->json($this->enrichProvisionFields($extension->fresh()), 200);
+        $fresh = $extension->fresh();
+        $this->syncSrkTwinAstdb($fresh);
+
+        return response()->json($this->enrichProvisionFields($fresh), 200);
     }
 
 /**
@@ -1456,6 +1462,43 @@ class ExtensionController extends Controller
 	{
 		foreach (['cfim', 'cfbs', 'ringdelay'] as $family) {
 			$amiHandle->DelDB($family, $legacyPkey);
+		}
+	}
+
+	/**
+	 * Arm/disarm AstDB srktwin/{shortuid} from ipphone.cellphone + celltwin.
+	 * CAGI LepDial rings the cell only when this key is present. Best-effort:
+	 * Save still succeeds if Asterisk/AMI is down.
+	 */
+	private function syncSrkTwinAstdb(?Extension $extension): void
+	{
+		if ($extension === null) {
+			return;
+		}
+		$ps = trim((string) @shell_exec('/bin/ps -e 2>/dev/null | /bin/grep asterisk 2>/dev/null | /bin/grep -v grep 2>/dev/null'));
+		if ($ps === '') {
+			return;
+		}
+		try {
+			$amiHandle = get_ami_handle();
+			$key = $this->runtimeAstdbKey($extension);
+			$twinOn = strtoupper(trim((string) ($extension->celltwin ?? 'OFF'))) === 'ON';
+			$cell = trim((string) ($extension->cellphone ?? ''));
+			if ($twinOn && $cell !== '') {
+				$amiHandle->PutDB('srktwin', $key, $cell);
+			} else {
+				$amiHandle->DelDB('srktwin', $key);
+			}
+			$legacyPkey = trim((string) ($extension->pkey ?? ''));
+			if ($legacyPkey !== '' && $legacyPkey !== $key) {
+				$amiHandle->DelDB('srktwin', $legacyPkey);
+			}
+			$amiHandle->logout();
+		} catch (\Throwable $e) {
+			Log::warning('srktwin AstDB sync failed', [
+				'extension' => $extension->shortuid ?? $extension->pkey,
+				'error' => $e->getMessage(),
+			]);
 		}
 	}
 
