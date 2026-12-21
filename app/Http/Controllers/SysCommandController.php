@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use App\Services\HomePulseService;
 use App\Services\Snapshot\SnapshotRetention;
+use App\Services\StaticIpv4Applier;
+use App\Support\PrimaryLanIpv4;
 //use Illuminate\Support\Facades\Response;
 //use Illuminate\Support\Facades\Validator;
 
@@ -61,6 +63,14 @@ class SysCommandController extends Controller
     public function commit () {
         $genAst = env('PBX3_GENAST_SCRIPT', '/opt/pbx3/scripts/genAst.sh');
         $asterisk = env('PBX3_ASTERISK_EXEC', '/usr/sbin/asterisk');
+        try {
+            app(StaticIpv4Applier::class)->syncFromDb();
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Could not apply Static IPv4 on the host',
+                'detail' => $e->getMessage(),
+            ], 502);
+        }
         if (is_readable($genAst)) {
             exec('/bin/sh ' . escapeshellarg($genAst) . ' 2>&1', $out, $code);
             if ($code !== 0) {
@@ -580,28 +590,21 @@ class SysCommandController extends Controller
     }
 
     /**
-     * Get local IPv4 (same logic as pbx3 NetHelperClass::get_localIPV4):
-     * if globals.staticipv4 is set use that, else first inet from default/UP interface.
+     * Primary LAN IPv4 for Network / Home "Local IP".
+     * Do not substitute globals.staticipv4 — that is the secondary /32 shown separately.
      */
     private function getLocalIpV4()
     {
+        $static = null;
         try {
             $row = DB::table('globals')->first();
-            if ($row && !empty($row->staticipv4)) {
-                return trim($row->staticipv4);
+            if ($row && ! empty($row->staticipv4)) {
+                $static = trim((string) $row->staticipv4);
             }
         } catch (\Throwable $e) {
-            // fall through to shell
+            // display still works from the interface list
         }
-        $firstUp = trim(shell_exec("ip addr 2>/dev/null | grep UP | grep -v 'lo:' | head -1") ?: '');
-        if ($firstUp === '' || !preg_match('/\d+:\s*(\w+):?/', $firstUp, $m)) {
-            return null;
-        }
-        $iface = $m[1];
-        $out = shell_exec("ip addr show dev " . escapeshellarg($iface) . " 2>/dev/null");
-        if ($out && preg_match('/inet\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\/\d{1,2}/', $out, $m)) {
-            return $m[1];
-        }
-        return null;
+
+        return PrimaryLanIpv4::detect($static);
     }
 }

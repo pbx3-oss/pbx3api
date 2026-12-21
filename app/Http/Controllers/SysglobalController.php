@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Sysglobal;
 use App\Services\Fleet\FleetPostureService;
+use App\Services\StaticIpv4Applier;
 use App\Support\ExtLenPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
@@ -90,6 +91,13 @@ class SysglobalController extends Controller
     	$validator = Validator::make($request->all(),$this->updateableColumns);
 
         $validator->after(function ($validator) use ($request) {
+            if ($request->has('staticipv4')) {
+                $static = $request->input('staticipv4');
+                if ($static !== null && trim((string) $static) !== ''
+                    && filter_var(trim((string) $static), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                    $validator->errors()->add('staticipv4', 'Static IPv4 must be a valid IPv4 address.');
+                }
+            }
             if ($request->has('edomain') && is_string($request->input('edomain'))) {
                 $ed = trim($request->input('edomain'));
                 if ($ed !== '') {
@@ -133,7 +141,24 @@ class SysglobalController extends Controller
 
 // Move post variables to the model  
 
-		move_request_to_model($request,$sysglobal,$this->updateableColumns);  	
+        $oldStatic = $sysglobal->staticipv4;
+		move_request_to_model($request,$sysglobal,$this->updateableColumns);
+        if ($request->has('staticipv4')) {
+            $normalized = trim((string) ($sysglobal->staticipv4 ?? ''));
+            $sysglobal->staticipv4 = $normalized === '' ? null : $normalized;
+        }
+
+// Apply secondary /32 before persisting (sail65 Network Save).
+        if ($request->has('staticipv4')) {
+            try {
+                app(StaticIpv4Applier::class)->apply(
+                    $oldStatic !== null ? (string) $oldStatic : '',
+                    $sysglobal->staticipv4 !== null ? (string) $sysglobal->staticipv4 : ''
+                );
+            } catch (\Throwable $e) {
+                return Response::json(['Error' => 'Could not apply Static IPv4 on the host: ' . $e->getMessage()], 502);
+            }
+        }
 
 // store the model if it has changed
     	try {
