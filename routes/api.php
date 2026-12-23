@@ -23,6 +23,7 @@ use App\Http\Controllers\DialAliasController;
 use App\Http\Controllers\DestinationController;
 use App\Http\Controllers\HelpCoreController;
 use App\Http\Controllers\ExtensionController;
+use App\Http\Controllers\Fail2banController;
 use App\Http\Controllers\FirewallController;
 use App\Http\Controllers\GreetingController;
 use App\Http\Controllers\GreetingRecordController;
@@ -345,6 +346,15 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
     Route::post('firewalls/ipv6', [FirewallController::class, 'ipv6save']);
     Route::put('firewalls/ipv4', [FirewallController::class, 'ipv4restart']);
     Route::put('firewalls/ipv6', [FirewallController::class, 'ipv6restart']);
+
+/**
+ * Instance Fail2ban (admin). SBC edge bans stay on SBC admin.
+ */
+    Route::get('fail2ban', [Fail2banController::class, 'index']);
+    Route::post('fail2ban/unban', [Fail2banController::class, 'unban']);
+    Route::post('fail2ban/whitelist', [Fail2banController::class, 'whitelistAdd']);
+    Route::post('fail2ban/whitelist/remove', [Fail2banController::class, 'whitelistRemove']);
+    Route::put('fail2ban/jails/asterisk', [Fail2banController::class, 'asteriskJail']);
 
 /**
  * Asterisk config files (/etc/asterisk)
