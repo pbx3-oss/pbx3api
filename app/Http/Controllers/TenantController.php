@@ -22,7 +22,7 @@ class TenantController extends Controller
 			'allow_hash_xfer' => 'in:enabled,disabled',
 			'blind_busy' => 'string|nullable',
 			'bounce_alert' => 'string|nullable',
-			'callrecord_1' => 'in:None,In,Out,Both',
+			'callrecord_1' => 'in:None,In,Out,Inbound,Outbound,Both',
 			'camp_on_q_onoff' => 'string|nullable',
 			'camp_on_q_opt' => 'string|nullable',
 			'cfwdextern_rule' => 'in:YES,NO',
@@ -158,6 +158,9 @@ class TenantController extends Controller
 
 // Move post variables to the model 
     	move_request_to_model($request, $tenant, $createRules);
+        if ($request->has('callrecord_1')) {
+            $tenant->callrecord_1 = Tenant::normalizeCallrecord1($request->input('callrecord_1'));
+        }
         if (! $request->filled('ext_len')) {
             $tenant->ext_len = ExtLenPolicy::DEFAULT;
         } else {
@@ -294,6 +297,9 @@ class TenantController extends Controller
 // Move post variables to the model  
 
 		move_request_to_model($request,$tenant,$this->updateableColumns);
+        if ($request->has('callrecord_1')) {
+            $tenant->callrecord_1 = Tenant::normalizeCallrecord1($request->input('callrecord_1'));
+        }
         if ($request->has('ext_len')) {
             $tenant->ext_len = ExtLenPolicy::normalize($request->input('ext_len'));
         }

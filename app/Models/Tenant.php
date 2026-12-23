@@ -154,6 +154,29 @@ class Tenant extends Model
     ];
 
     /**
+     * MixMonitor-only tokens: None / Inbound / Outbound / Both.
+     * Legacy In / Out (and retired OTR / OTRR) still accepted.
+     */
+    public static function normalizeCallrecord1(mixed $value): string
+    {
+        $s = is_string($value) ? trim($value) : '';
+        if ($s === '' || strcasecmp($s, 'None') === 0) {
+            return 'None';
+        }
+        if ($s === 'In' || $s === 'Inbound') {
+            return 'Inbound';
+        }
+        if ($s === 'Out' || $s === 'Outbound') {
+            return 'Outbound';
+        }
+        if ($s === 'Both' || $s === 'OTR' || $s === 'OTRR') {
+            return 'Both';
+        }
+
+        return 'None';
+    }
+
+    /**
      * Resolve route model binding by shortuid (globally unique) then pkey (human key).
      */
     public function resolveRouteBinding($value, $field = null)

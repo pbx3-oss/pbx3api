@@ -661,7 +661,7 @@ update a tenant
 ```
     		'abstimeout' => 'integer',
 			'allow_hash_xfer' => 'in:enabled,disabled',
-			'callrecord1' => 'in:None,In,Out,Both',
+			'callrecord_1' => 'in:None,In,Out,Inbound,Outbound,Both',
 			'cfwdextern_rule' => 'In:YES,NO',
 			'cfwd_progress' => 'in:enabled,disabled',
 			'cfwd_answer' => 'in:enabled,disabled',
