@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Sysglobal;
+use App\Models\User;
 use App\Services\Fleet\FleetPostureService;
 use App\Services\StaticIpv4Applier;
 use App\Support\ExtLenPolicy;
@@ -73,6 +74,17 @@ class SysglobalController extends Controller
     	if (!$sysglobal) {
     		return response()->json(['error' => 'System globals not found'], 404);
     	}
+
+        $user = request()->user('sanctum') ?? auth('sanctum')->user();
+        if ($user instanceof User && ! $user->isAdminAbility() && ! $user->hasAbility('tenant')) {
+            return response()->json([
+                'sitename' => $sysglobal->sitename,
+                'fqdn' => $sysglobal->fqdn,
+                'sessiontimout' => $sysglobal->sessiontimout,
+                'shortuid' => $sysglobal->shortuid,
+            ], 200);
+        }
+
     	return response()->json($sysglobal, 200);
     }
 

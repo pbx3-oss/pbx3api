@@ -34,6 +34,7 @@ class CdrIndexService
      *   accountcode?: string|null,
      *   accountcodes?: list<string>|null,
      *   disposition?: string|null,
+     *   desk_parties?: list<string>|null,
      *   limit?: int|null,
      *   offset?: int|null
      * }  $filters
@@ -452,6 +453,31 @@ class CdrIndexService
                 .' OR dst LIKE :q ESCAPE \'\\\' OR uniqueid LIKE :q ESCAPE \'\\\''
                 .' OR accountcode LIKE :q ESCAPE \'\\\')';
             $params['q'] = $like;
+        }
+
+        $parties = [];
+        if (isset($filters['desk_parties']) && is_array($filters['desk_parties'])) {
+            foreach ($filters['desk_parties'] as $party) {
+                $party = trim((string) $party);
+                if ($party !== '') {
+                    $parties[$party] = true;
+                }
+            }
+        }
+        $parties = array_keys($parties);
+        if ($parties !== []) {
+            $partyClauses = [];
+            foreach ($parties as $i => $party) {
+                $srcKey = 'dsrc'.$i;
+                $dstKey = 'ddst'.$i;
+                $chKey = 'dch'.$i;
+                $partyClauses[] = '(src = :'.$srcKey.' OR dst = :'.$dstKey
+                    .' OR channel LIKE :'.$chKey.' ESCAPE \'\\\')';
+                $params[$srcKey] = $party;
+                $params[$dstKey] = $party;
+                $params[$chKey] = 'PJSIP/'.$this->escapeLike($party).'%';
+            }
+            $clauses[] = '('.implode(' OR ', $partyClauses).')';
         }
 
         $whereSql = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);

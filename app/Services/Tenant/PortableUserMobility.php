@@ -61,6 +61,7 @@ class PortableUserMobility
                 'allowed_clusters' => [$shortuid],
                 'portable' => true,
                 'endpoint' => $user->endpoint,
+                'extension_id' => $user->extension_id ?? null,
             ];
 
             // TOTP travels with the user (same as password hash).
@@ -226,6 +227,9 @@ class PortableUserMobility
                 if (array_key_exists('endpoint', $row)) {
                     $existing->endpoint = $row['endpoint'];
                 }
+                if (array_key_exists('extension_id', $row)) {
+                    $existing->extension_id = $this->importExtensionId($row['extension_id'] ?? null, (int) $existing->id);
+                }
                 $this->applyTwoFactorFromRow($existing, $row);
                 $existing->save();
                 $this->revokeTokensQuietly($existing);
@@ -241,6 +245,7 @@ class PortableUserMobility
             $user->allowed_clusters = [$destShortuid];
             $user->portable = true;
             $user->endpoint = $row['endpoint'] ?? null;
+            $user->extension_id = $this->importExtensionId($row['extension_id'] ?? null, null);
             $this->applyTwoFactorFromRow($user, $row);
             $user->save();
             $created++;
@@ -302,6 +307,30 @@ class PortableUserMobility
         }
 
         return false;
+    }
+
+    private function importExtensionId(mixed $raw, ?int $ignoreUserId): ?string
+    {
+        $id = trim((string) $raw);
+        if ($id === '') {
+            return null;
+        }
+        try {
+            if (! \Illuminate\Support\Facades\Schema::hasTable('ipphone')) {
+                return $id;
+            }
+            if (! \Illuminate\Support\Facades\DB::table('ipphone')->where('id', $id)->exists()) {
+                return null;
+            }
+            $taken = User::query()
+                ->where('extension_id', $id)
+                ->when($ignoreUserId !== null, fn ($q) => $q->where('id', '!=', $ignoreUserId))
+                ->exists();
+
+            return $taken ? null : $id;
+        } catch (\Throwable) {
+            return $id;
+        }
     }
 
     private function revokeTokensQuietly(User $user): void

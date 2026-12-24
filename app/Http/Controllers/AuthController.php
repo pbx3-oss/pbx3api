@@ -6,7 +6,9 @@ use App\Models\User;
 use App\Services\Auth\TotpService;
 use App\Services\Auth\TwoFactorChallenge;
 use App\Support\ClusterAccess;
+use App\Support\DeskLink;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -26,11 +28,11 @@ class AuthController extends Controller
         $request->validate([
             'name' => 'required|string',
             'email' => 'required|email|unique:users',
-            'endpoint' => 'nullable|numeric',
             'abilities' => 'nullable|array',
             'abilities.*' => ['string', Rule::in(array_keys(config('abilities.abilities', [])))],
             'allowed_clusters' => 'nullable|array',
             'allowed_clusters.*' => 'string',
+            'extension_id' => 'nullable|string',
             'password' => 'required|string',
         ]);
 
@@ -38,21 +40,36 @@ class AuthController extends Controller
         $isAdmin = in_array('admin', $abilities, true);
         $allowedClusters = ClusterAccess::resolveShortuids($request->input('allowed_clusters'));
 
+        try {
+            $link = DeskLink::normalize(
+                $request->input('extension_id'),
+                $abilities,
+                $allowedClusters,
+                $isAdmin
+            );
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json($e->errors(), 422);
+        }
+        $allowedClusters = $link['allowed_clusters'];
+
         if (! $isAdmin && $allowedClusters === []) {
             return response()->json([
                 'allowed_clusters' => ['Non-admin users require at least one allowed cluster.'],
             ], 422);
         }
 
-        $user = new User([
+        $attrs = [
             'name' => $request->name,
             'email' => $request->email,
             'password' => bcrypt($request->password),
             'abilities' => $abilities,
             'allowed_clusters' => $isAdmin ? null : $allowedClusters,
             'portable' => ! $isAdmin,
-            'endpoint' => $request->endpoint,
-        ]);
+        ];
+        if (Schema::hasColumn('users', 'extension_id')) {
+            $attrs['extension_id'] = $link['extension_id'];
+        }
+        $user = new User($attrs);
 
         if ($user->save()) {
             $tokenResult = $user->createToken('Personal Access Token', $abilities);
@@ -359,7 +376,7 @@ class AuthController extends Controller
      */
     public function index()
     {
-        return User::orderBy('id', 'asc')->get();
+        return User::orderBy('id', 'asc')->get()->map(fn (User $user) => $this->userAdminPayload($user));
     }
 
     /**
@@ -367,7 +384,7 @@ class AuthController extends Controller
      */
     public function userById($id)
     {
-        return User::where('id', $id)->get();
+        return User::where('id', $id)->get()->map(fn (User $user) => $this->userAdminPayload($user));
     }
 
     /**
@@ -408,11 +425,11 @@ class AuthController extends Controller
         $request->validate([
             'name' => 'sometimes|string',
             'email' => ['sometimes', 'email', Rule::unique('users', 'email')->ignore($user->id)],
-            'endpoint' => 'nullable|numeric',
             'abilities' => 'sometimes|array',
             'abilities.*' => ['string', Rule::in(array_keys(config('abilities.abilities', [])))],
             'allowed_clusters' => 'sometimes|nullable|array',
             'allowed_clusters.*' => 'string',
+            'extension_id' => 'sometimes|nullable|string',
             'portable' => 'sometimes|boolean',
         ]);
 
@@ -427,10 +444,6 @@ class AuthController extends Controller
         if ($request->has('email')) {
             $user->email = $request->input('email');
         }
-        if ($request->exists('endpoint')) {
-            $user->endpoint = $request->input('endpoint');
-        }
-
         if ($request->has('abilities')) {
             $abilities = $this->normalizeAbilities($request->input('abilities', []));
             $user->abilities = $abilities;
@@ -455,6 +468,32 @@ class AuthController extends Controller
             $user->allowed_clusters = $resolved;
         }
 
+        if ($request->exists('extension_id') && Schema::hasColumn('users', 'extension_id')) {
+            try {
+                $link = DeskLink::normalize(
+                    $request->input('extension_id'),
+                    $this->normalizeAbilities($user->abilities),
+                    ClusterAccess::resolveShortuids(
+                        is_array($user->allowed_clusters) ? $user->allowed_clusters : null
+                    ),
+                    $user->isAdminAbility(),
+                    (int) $user->id
+                );
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return response()->json($e->errors(), 422);
+            }
+            $user->extension_id = $link['extension_id'];
+            if (! $user->isAdminAbility()) {
+                $user->allowed_clusters = $link['allowed_clusters'];
+            }
+        } elseif (in_array('desk', $this->normalizeAbilities($user->abilities), true)
+            && Schema::hasColumn('users', 'extension_id')
+            && trim((string) ($user->extension_id ?? '')) === '') {
+            return response()->json([
+                'extension_id' => ['Desk users require a linked extension.'],
+            ], 422);
+        }
+
         $newAbilities = $this->normalizeAbilities($user->abilities);
         $newClusters = ClusterAccess::resolveShortuids(
             is_array($user->allowed_clusters) ? $user->allowed_clusters : null
@@ -475,7 +514,7 @@ class AuthController extends Controller
         }
 
         return response()->json([
-            ...$user->fresh()->toArray(),
+            ...$this->userAdminPayload($user->fresh()),
             'tokens_revoked' => $scopeChanged,
         ]);
     }
@@ -549,6 +588,8 @@ class AuthController extends Controller
             ...$user->toArray(),
             'abilities' => $token->abilities ?? [],
             'allowed_clusters' => $allowed,
+            'extension_id' => Schema::hasColumn('users', 'extension_id') ? $user->extension_id : null,
+            'desk' => DeskLink::summary($user->extension_id ?? null),
         ];
 
         // Non-admin: always include cluster labels for SPA switcher; admin opt-in via query.
@@ -637,6 +678,18 @@ class AuthController extends Controller
      * Return a flat array of ability strings for token creation.
      * Handles null, JSON string, or array; only string entries are included.
      */
+    /**
+     * @return array<string, mixed>
+     */
+    private function userAdminPayload(User $user): array
+    {
+        $row = $user->toArray();
+        $row['extension_id'] = Schema::hasColumn('users', 'extension_id') ? $user->extension_id : null;
+        $row['desk'] = DeskLink::summary($user->extension_id ?? null);
+
+        return $row;
+    }
+
     private function normalizeAbilities(mixed $raw): array
     {
         if (is_array($raw)) {

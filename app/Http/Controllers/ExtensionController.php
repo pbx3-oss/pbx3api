@@ -1525,7 +1525,9 @@ class ExtensionController extends Controller
         }
 
         $shortuid = (string) $extension->getAttribute('shortuid');
+        $extId = (string) $extension->getAttribute('id');
         $extension->delete();
+        \App\Support\DeskLink::clearForExtension($extId);
         pbx3_delete_extension_asterisk_instances($shortuid);
 
         set_commit_dirty();

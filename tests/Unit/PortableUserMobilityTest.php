@@ -28,6 +28,7 @@ beforeEach(function () {
         $table->json('allowed_clusters')->nullable();
         $table->boolean('portable')->default(true);
         $table->string('endpoint')->nullable();
+        $table->string('extension_id')->nullable();
         $table->rememberToken();
         $table->timestamps();
     });

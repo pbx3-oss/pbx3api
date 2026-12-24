@@ -31,6 +31,19 @@ final class VoicemailAdmin
     }
 
     /**
+     * @return array{0: bool, 1: string|null}
+     */
+    public function setPin(string $cluster, string $mailbox, string $pin): array
+    {
+        $pin = trim($pin);
+        if (! preg_match('/^[0-9]{3,10}$/', $pin)) {
+            return [false, 'PIN must be 3 to 10 digits'];
+        }
+
+        return $this->run('set-pin', $cluster, $mailbox, $pin);
+    }
+
+    /**
      * Tenant shortuid used as the voicemail context.
      */
     public function tenantContext(string $cluster): ?string
@@ -77,7 +90,7 @@ final class VoicemailAdmin
     /**
      * @return array{0: bool, 1: string|null}
      */
-    private function run(string $action, string $cluster, string $mailbox): array
+    private function run(string $action, string $cluster, string $mailbox, ?string $extra = null): array
     {
         $mailbox = trim($mailbox);
         $contexts = $this->contextCandidates($cluster);
@@ -98,17 +111,21 @@ final class VoicemailAdmin
 
         $lastErr = 'Voicemail admin command failed';
         foreach ($contexts as $context) {
-            $cmd = escapeshellarg($script).' '.escapeshellarg($action).' '.escapeshellarg($context).' '.escapeshellarg($mailbox).' 2>&1';
+            $cmd = escapeshellarg($script).' '.escapeshellarg($action).' '.escapeshellarg($context).' '.escapeshellarg($mailbox);
+            if ($extra !== null) {
+                $cmd .= ' '.escapeshellarg($extra);
+            }
+            $cmd .= ' 2>&1';
             [$out, $err] = pbx3_request_syscmd($cmd, 15);
             if ($err !== null) {
                 return [false, $err];
             }
             $text = trim((string) $out);
-            if ($text === 'deleted' || $text === 'reset') {
+            if ($text === 'deleted' || $text === 'reset' || $text === 'pin-set') {
                 return [true, null];
             }
             $lastErr = $text !== '' ? $text : $lastErr;
-            if ($action === 'reset-pin' && ! str_contains($text, 'Commit first')) {
+            if (($action === 'reset-pin' || $action === 'set-pin') && ! str_contains($text, 'Commit first')) {
                 return [false, $lastErr];
             }
         }

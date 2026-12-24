@@ -46,6 +46,7 @@ use App\Http\Controllers\TenantController;
 use App\Http\Controllers\TrunkController;
 use App\Http\Controllers\FleetPostureController;
 use App\Http\Controllers\FleetMobilityController;
+use App\Http\Controllers\DeskController;
 
 
 Route::group(['prefix' => 'auth'], function () {
@@ -124,7 +125,26 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
     });
 });
 
-// Instance user privileges: admin | tenant | recordings — see INSTANCE_USER_PRIVILEGES_REQUIREMENTS.md
+// Instance user privileges: admin | tenant | recordings | desk — see INSTANCE_USER_PRIVILEGES_REQUIREMENTS.md
+
+/**
+ * My desk self-service. Linked extension is taken from the User row, never from the client.
+ */
+Route::middleware(['auth:sanctum'])->prefix('my-desk')->group(function () {
+    Route::get('/', [DeskController::class, 'show']);
+    Route::put('/', [DeskController::class, 'update']);
+    Route::get('voicemail', [DeskController::class, 'voicemailIndex']);
+    Route::get('voicemail/{folder}/{msgid}/play', [DeskController::class, 'voicemailPlay']);
+    Route::get('voicemail/{folder}/{msgid}/download', [DeskController::class, 'voicemailDownload']);
+    Route::delete('voicemail/{folder}/{msgid}', [DeskController::class, 'voicemailDelete']);
+    Route::put('voicemail-pin', [DeskController::class, 'voicemailPin']);
+    Route::get('recordings', [DeskController::class, 'recordingsIndex']);
+    Route::get('recordings/{recording}/stream', [DeskController::class, 'recordingStream']);
+    Route::get('cdr', [DeskController::class, 'cdrIndex']);
+    Route::post('click-to-call', [DeskController::class, 'clickToCall']);
+    Route::post('reboot', [DeskController::class, 'reboot']);
+    Route::post('sync', [DeskController::class, 'sync']);
+});
 
 /**
  * Tenant ops (ability:admin,tenant — CheckForAnyAbility). Cluster row-scope in controllers.
@@ -274,8 +294,12 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
     Route::get('syscommands/commit', [SysCommandController::class, 'commit']);
     Route::get('syscommands/pbxrunstate', [SysCommandController::class, 'pbxrunstate']);
     Route::get('syscommands/sysnotes', [SysCommandController::class, 'sysnotes']);
+});
 
-    // Home chip / read-only instance label (PUT stays admin-only below)
+/**
+ * Desk-only logins still need the instance label / idle timeout on the SPA shell.
+ */
+Route::middleware(['auth:sanctum', 'ability:admin,tenant,desk'])->group(function () {
     Route::get('sysglobals', [SysglobalController::class, 'index']);
 });
 
