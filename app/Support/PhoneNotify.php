@@ -35,8 +35,8 @@ final class PhoneNotify
             return [false, $err, null];
         }
         $text = trim((string) $out);
-        if ($text !== '' && preg_match('/unable to|no such|not found|invalid|failed/i', $text)) {
-            return [false, $text, $text];
+        if ($text === '' || ! preg_match('/Sending NOTIFY/i', $text)) {
+            return [false, $text !== '' ? $text : 'Phone notify failed', $text];
         }
 
         return [true, null, $text];
