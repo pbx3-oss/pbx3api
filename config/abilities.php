@@ -32,6 +32,7 @@ return [
         'admin' => 'Full instance access: users, trunks/routes, system, all tenants.',
         'tenant' => 'Tenant ops within allowed_clusters (extensions, queues, CoS, CDR, commit).',
         'recordings' => 'Listen/download call recordings within allowed_clusters (additive).',
+        'desk' => 'My desk self-service for the linked extension only.',
     ],
 
 ];

@@ -27,6 +27,7 @@ class User extends Authenticatable
         'allowed_clusters',
         'portable',
         'endpoint',
+        'extension_id',
     ];
 
     /**
@@ -39,6 +40,7 @@ class User extends Authenticatable
         'remember_token',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'endpoint',
     ];
 
     /**
@@ -85,6 +87,26 @@ class User extends Authenticatable
         }
 
         return in_array('admin', $abilities, true);
+    }
+
+    public function hasAbility(string $ability): bool
+    {
+        $abilities = $this->abilities;
+        if (! is_array($abilities)) {
+            return false;
+        }
+
+        return in_array($ability, $abilities, true);
+    }
+
+    public function canUseMyDesk(): bool
+    {
+        $ext = trim((string) ($this->extension_id ?? ''));
+        if ($ext === '') {
+            return false;
+        }
+
+        return $this->isAdminAbility() || $this->hasAbility('desk');
     }
 
     /**
