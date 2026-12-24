@@ -28,6 +28,8 @@ class CertificateController extends Controller
 
     private const APPLY_SCRIPT = '/opt/pbx3/scripts/apply-active-cert.sh';
 
+    private const LE_REMOVE_SCRIPT = '/opt/pbx3/scripts/le-remove.sh';
+
     private const LE_FIRST_MULTI_SCRIPT = '/opt/pbx3/scripts/le-first-cert-multi.sh';
 
     private const LE_SYNC_SANS_SCRIPT = '/opt/pbx3/scripts/le-sync-cert-sans.sh';
@@ -265,6 +267,33 @@ class CertificateController extends Controller
         }
 
         return response()->json(['message' => 'Renewal completed.', 'output' => trim($out ?? '')], 200);
+    }
+
+    /**
+     * DELETE /certificates/letsencrypt — remove LE material; fallback to custom (if installed) or snakeoil.
+     */
+    public function letsencryptDestroy()
+    {
+        $domain = $this->resolveLePrimaryDomain();
+        $configured = $domain !== null && $this->leFullchainExistsForLiveName($domain);
+        [$leFile] = $this->readLeDomain();
+        if (! $configured && trim((string) ($leFile ?? '')) === '') {
+            return response()->json(['message' => 'Let\'s Encrypt is not configured.'], 404);
+        }
+
+        $cmd = self::LE_REMOVE_SCRIPT;
+        if ($domain !== null && $domain !== '') {
+            $cmd .= ' '.escapeshellarg($domain);
+        }
+        [$out, $err] = pbx3_request_syscmd($cmd.' 2>&1', self::LE_SYSCMD_TIMEOUT);
+        if ($err !== null) {
+            return response()->json(['message' => 'Failed to remove Let\'s Encrypt certificate', 'detail' => $err], 502);
+        }
+
+        return response()->json([
+            'message' => 'Let\'s Encrypt certificate removed.',
+            'output' => trim($out ?? ''),
+        ], 200);
     }
 
     /**

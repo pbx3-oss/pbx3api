@@ -432,6 +432,151 @@ class ExtensionController extends Controller
         return response()->json($this->enrichProvisionFields($created), 201);
     }
 
+    /**
+     * Bulk create extensions. Start pkey increments; optional MAC list (one per extension).
+     * Adopt / VXT are not supported. Cap 64.
+     */
+    public function saveBulk(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'pkey' => 'required',
+            'cluster' => 'required|exists:cluster,pkey',
+            'extensionType' => 'required|in:SIP,WebRTC',
+            'blksize' => 'nullable|integer|min:1|max:64',
+            'quantity' => 'nullable|integer|min:1|max:64',
+            'macblock' => 'nullable|string|max:8192',
+        ]);
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $clusterShortuid = cluster_identifier_to_shortuid($request->input('cluster'));
+        if ($clusterShortuid === null) {
+            return response()->json(['cluster' => ['Invalid or missing cluster.']], 422);
+        }
+        $this->assertClusterAllowed($clusterShortuid);
+        $extLen = ExtLenPolicy::forClusterIdentifier($clusterShortuid);
+
+        $macs = $this->parseMacBlock((string) $request->input('macblock', ''));
+        if ($macs === false) {
+            return response()->json(['macblock' => ['Each MAC must be 12 hex digits.']], 422);
+        }
+
+        $quantity = (int) ($request->input('blksize') ?? $request->input('quantity') ?? 0);
+        if ($macs !== []) {
+            if ($quantity > 0 && $quantity !== count($macs)) {
+                return response()->json(['blksize' => ['Quantity must match the number of MAC addresses.']], 422);
+            }
+            $quantity = count($macs);
+        }
+        if ($quantity < 1) {
+            $quantity = 1;
+        }
+        if ($quantity > 64) {
+            return response()->json(['blksize' => ['Create at most 64 extensions at a time.']], 422);
+        }
+
+        $start = trim((string) $request->input('pkey'));
+        if (! ExtLenPolicy::isValidExtensionPkey($start, $extLen) || ! ctype_digit($start)) {
+            return response()->json(['pkey' => [ExtLenPolicy::extensionPkeyValidationMessage($extLen)]], 422);
+        }
+
+        $pkeys = [];
+        $cur = $start;
+        for ($i = 0; $i < $quantity; $i++) {
+            if ($cur === null || ! ExtLenPolicy::isValidExtensionPkey($cur, $extLen)) {
+                return response()->json(['pkey' => ['Extension numbers overflow tenant extension length.']], 422);
+            }
+            if (Extension::where('pkey', $cur)->where('cluster', $clusterShortuid)->exists()) {
+                return response()->json(['save' => ['Duplicate extension - '.$cur.' in this tenant.']], 422);
+            }
+            $pkeys[] = $cur;
+            $cur = $this->nextBulkPkey($cur, $extLen);
+        }
+
+        foreach ($macs as $mac) {
+            if (Extension::where('macaddr', $mac)->exists()) {
+                return response()->json(['macblock' => ['MAC '.$mac.' already exists.']], 422);
+            }
+        }
+
+        $created = [];
+        foreach ($pkeys as $i => $pkey) {
+            $payload = $request->all();
+            unset($payload['blksize'], $payload['quantity'], $payload['macblock']);
+            $payload['pkey'] = $pkey;
+            if (isset($macs[$i])) {
+                $payload['macaddr'] = $macs[$i];
+            } else {
+                unset($payload['macaddr']);
+            }
+            if ($quantity > 1 && isset($payload['desc']) && trim((string) $payload['desc']) !== '') {
+                $payload['desc'] = trim((string) $payload['desc']).' '.$pkey;
+            }
+            $sub = Request::create('/api/extensions', 'POST', $payload);
+            $sub->setUserResolver($request->getUserResolver());
+            $res = $this->save($sub);
+            $status = $res->getStatusCode();
+            if ($status !== 201) {
+                return response()->json([
+                    'message' => 'Bulk create stopped at '.$pkey,
+                    'created' => $created,
+                    'error' => $res->getData(true),
+                ], $status >= 400 ? $status : 409);
+            }
+            $created[] = $res->getData(true);
+        }
+
+        return response()->json([
+            'created' => $created,
+            'count' => count($created),
+        ], 201);
+    }
+
+    /**
+     * @return list<string>|false
+     */
+    private function parseMacBlock(string $raw): array|false
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return [];
+        }
+        $parts = preg_split('/[\s,;]+/', $raw) ?: [];
+        $macs = [];
+        $seen = [];
+        foreach ($parts as $part) {
+            $mac = strtolower(preg_replace('/[^0-9a-fA-F]/', '', $part) ?? '');
+            if ($mac === '') {
+                continue;
+            }
+            if (! preg_match('/^[0-9a-f]{12}$/', $mac)) {
+                return false;
+            }
+            if (isset($seen[$mac])) {
+                return false;
+            }
+            $seen[$mac] = true;
+            $macs[] = $mac;
+        }
+
+        return $macs;
+    }
+
+    private function nextBulkPkey(string $pkey, int $extLen): ?string
+    {
+        $width = strlen($pkey);
+        $next = (string) (((int) $pkey) + 1);
+        if (strlen($next) > $extLen) {
+            return null;
+        }
+        if (strlen($next) < $width) {
+            $next = str_pad($next, $width, '0', STR_PAD_LEFT);
+        }
+
+        return $next;
+    }
+
 /**
  * Return named extension instance. Resolves cluster to tenant_pkey for display.
  *

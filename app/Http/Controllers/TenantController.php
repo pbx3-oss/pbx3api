@@ -62,6 +62,8 @@ class TenantController extends Controller
 			'monitor_out' => 'string|nullable',
 			'monitor_stage' => 'string|nullable',
 			'operator' => 'integer',
+			'padminpass' => 'nullable|integer|min:0|max:99999999',
+			'puserpass' => 'nullable|integer|min:0|max:99999999',
 			'play_beep' => 'integer|nullable',
 			'play_busy' => 'integer|nullable',
 			'play_congested' => 'integer|nullable',

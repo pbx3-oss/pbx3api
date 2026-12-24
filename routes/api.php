@@ -24,6 +24,7 @@ use App\Http\Controllers\DestinationController;
 use App\Http\Controllers\HelpCoreController;
 use App\Http\Controllers\ExtensionController;
 use App\Http\Controllers\Fail2banController;
+use App\Http\Controllers\FactoryResetController;
 use App\Http\Controllers\FirewallController;
 use App\Http\Controllers\GreetingController;
 use App\Http\Controllers\GreetingRecordController;
@@ -142,6 +143,7 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
     Route::get('extensions/live', [ExtensionController::class, 'indexLive']);
     Route::get('extensions/export/pdf', [ExtensionController::class, 'exportPdf']);
     Route::post('extensions/line-test/ensure', [ExtensionController::class, 'ensureLineTest']);
+    Route::post('extensions/bulk', [ExtensionController::class, 'saveBulk']);
     Route::get('extensions/{extension}', [ExtensionController::class, 'show']);
     Route::get('extensions/{extension}/runtime', [ExtensionController::class, 'showruntime']);
     Route::get('extensions/{extension}/cos', [ExtensionController::class, 'showcos']);
@@ -363,6 +365,11 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
     Route::put('fail2ban/jails/asterisk', [Fail2banController::class, 'asteriskJail']);
 
 /**
+ * Factory reset (admin). Password confirm + selected wipes.
+ */
+    Route::post('factory-reset', [FactoryResetController::class, 'save']);
+
+/**
  * Asterisk config files (/etc/asterisk)
  */
     Route::get('astfiles', [AsteriskFileController::class, 'index']);
@@ -418,6 +425,7 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
     Route::post('certificates/letsencrypt/setup', [CertificateController::class, 'setup']);
     Route::post('certificates/letsencrypt/sync', [CertificateController::class, 'sync']);
     Route::post('certificates/letsencrypt/renew', [CertificateController::class, 'renew']);
+    Route::delete('certificates/letsencrypt', [CertificateController::class, 'letsencryptDestroy']);
     Route::get('certificates/custom', [CertificateController::class, 'customIndex']);
     Route::post('certificates/custom', [CertificateController::class, 'customStore']);
     Route::delete('certificates/custom', [CertificateController::class, 'customDestroy']);

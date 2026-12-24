@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\EnforcesClusterScope;
 use App\Models\Conference;
+use App\Support\AsteriskCliLive;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
@@ -33,13 +34,25 @@ class ConferenceController extends Controller
 
     public function index(Conference $conference)
     {
-        return $this->applyClusterScope(Conference::query())->orderBy('pkey', 'asc')->get();
+        $conferences = $this->applyClusterScope(Conference::query())->orderBy('pkey', 'asc')->get();
+        $live = AsteriskCliLive::confbridgeRooms();
+        foreach ($conferences as $row) {
+            $pkey = (string) ($row->pkey ?? '');
+            if (! $live['available']) {
+                $row->status = 'Unknown';
+            } else {
+                $parties = $live['rooms'][$pkey] ?? 0;
+                $row->status = $parties > 0 ? ($parties === 1 ? '1 party' : $parties.' parties') : 'Idle';
+            }
+        }
+
+        return $conferences;
     }
 
     /** Export conferences list as PDF. Same dataset as index with tenant_pkey resolved. */
     public function exportPdf()
     {
-        $conferences = $this->applyClusterScope(Conference::query())->orderBy('pkey', 'asc')->get();
+        $conferences = $this->index(new Conference);
         attach_tenant_pkey_to_collection($conferences);
         return Pdf::loadView('exports.conferences-pdf', ['conferences' => $conferences])
             ->setPaper('a4', 'landscape')
