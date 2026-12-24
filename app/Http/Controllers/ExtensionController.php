@@ -17,8 +17,11 @@ use App\Models\IpPhoneCosClosed;
 use App\Models\ClassOfService;
 use App\Models\CosProfile;
 use App\CustomClasses\Ami;
+use App\Support\DestinationXref;
 use App\Support\LineTestExtension;
+use App\Support\PhoneNotify;
 use App\Support\ProvisionUrl;
+use App\Support\VoicemailAdmin;
 use App\Support\ProvisionStreamSupport;
 use App\Services\Fleet\ProvisionMacIndexSync;
 use App\Services\Provision\ProvisionOuiMapper;
@@ -1501,5 +1504,117 @@ class ExtensionController extends Controller
 			]);
 		}
 	}
+
+    /**
+     * Same-tenant destinations that reference this extension.
+     */
+    public function xref(Extension $extension, DestinationXref $xref)
+    {
+        $this->assertModelClusterAllowed($extension);
+
+        return response()->json([
+            'refs' => $xref->forExtension((string) $extension->pkey, (string) ($extension->cluster ?? '')),
+        ], 200);
+    }
+
+    /**
+     * Delete messages in this extension's mailbox (sail65 vdelete).
+     */
+    public function deleteVoicemail(Extension $extension, VoicemailAdmin $voicemail)
+    {
+        $this->assertModelClusterAllowed($extension);
+        if (! $this->extensionHasMailbox($extension)) {
+            return response()->json(['Error' => 'This extension has no voicemail box'], 422);
+        }
+        [$ok, $err] = $voicemail->deleteMessages((string) ($extension->cluster ?? ''), (string) $extension->pkey);
+        if (! $ok) {
+            return response()->json(['Error' => $err ?? 'Could not delete voicemail'], 502);
+        }
+
+        return response()->json(['ok' => true, 'message' => 'Voicemail deleted'], 200);
+    }
+
+    /**
+     * Reset mailbox PIN to the extension number (sail65 vreset).
+     */
+    public function resetVoicemailPin(Extension $extension, VoicemailAdmin $voicemail)
+    {
+        $this->assertModelClusterAllowed($extension);
+        if (! $this->extensionHasMailbox($extension)) {
+            return response()->json(['Error' => 'This extension has no voicemail box'], 422);
+        }
+        [$ok, $err] = $voicemail->resetPin((string) ($extension->cluster ?? ''), (string) $extension->pkey);
+        if (! $ok) {
+            $code = str_contains((string) $err, 'Commit first') ? 409 : 502;
+
+            return response()->json(['Error' => $err ?? 'Could not reset voicemail PIN'], $code);
+        }
+
+        return response()->json(['ok' => true, 'message' => 'Voicemail PIN reset to the extension number'], 200);
+    }
+
+    /**
+     * Reboot / check-sync the registered desk (sail65 notify).
+     */
+    public function phoneNotify(Extension $extension, PhoneNotify $notify)
+    {
+        return $this->sendPhoneNotify($extension, $notify, 'notify');
+    }
+
+    /**
+     * Push vendor check-cfg to the registered desk (sail65 sync).
+     */
+    public function phoneSync(Extension $extension, PhoneNotify $notify)
+    {
+        return $this->sendPhoneNotify($extension, $notify, 'sync');
+    }
+
+    private function extensionHasMailbox(Extension $extension): bool
+    {
+        $box = trim((string) ($extension->dvrvmail ?? ''));
+
+        return strcasecmp($box, 'None') !== 0;
+    }
+
+    private function sendPhoneNotify(Extension $extension, PhoneNotify $notify, string $action)
+    {
+        $this->assertModelClusterAllowed($extension);
+        $device = trim((string) ($extension->device ?? ''));
+        if (strcasecmp($device, 'WebRTC') === 0 || strcasecmp((string) ($extension->technology ?? ''), 'SIP') !== 0) {
+            return response()->json(['Error' => 'Phone notify is only for SIP desks'], 422);
+        }
+        $endpoint = trim((string) ($extension->shortuid ?? ''));
+        if ($endpoint === '') {
+            return response()->json(['Error' => 'Extension shortuid is missing'], 409);
+        }
+
+        try {
+            $amiHandle = get_ami_handle();
+            $live = pjsip_endpoint_live($amiHandle, $endpoint);
+            $amiHandle->logout();
+        } catch (\Throwable $e) {
+            return response()->json(['Error' => 'Could not read phone registration', 'detail' => $e->getMessage()], 502);
+        }
+        $ip = trim((string) ($live['ip'] ?? ''));
+        if ($ip === '' || strcasecmp($ip, 'Unknown') === 0) {
+            return response()->json(['Error' => 'Phone is not registered'], 409);
+        }
+
+        $vendorHint = trim((string) ($extension->handset_label ?? ''));
+        if ($vendorHint === '') {
+            $vendorHint = $device;
+        }
+        [$ok, $err, $out] = $notify->send($action, $endpoint, $vendorHint);
+        if (! $ok) {
+            return response()->json(['Error' => $err ?? 'Phone notify failed'], 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'action' => $action,
+            'endpoint' => $endpoint,
+            'detail' => $out,
+        ], 200);
+    }
 
 }

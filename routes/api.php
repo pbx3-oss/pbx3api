@@ -145,6 +145,7 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
     Route::get('extensions/{extension}', [ExtensionController::class, 'show']);
     Route::get('extensions/{extension}/runtime', [ExtensionController::class, 'showruntime']);
     Route::get('extensions/{extension}/cos', [ExtensionController::class, 'showcos']);
+    Route::get('extensions/{extension}/xref', [ExtensionController::class, 'xref']);
     Route::post('extensions', [ExtensionController::class, 'save']);
     Route::put('extensions/{extension}', [ExtensionController::class, 'update']);
     Route::put('extensions/{extension}/runtime', [ExtensionController::class, 'updateruntime']);
@@ -152,6 +153,10 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
     Route::post('extensions/{extension}/regenerate-sip-password', [ExtensionController::class, 'regenerateSipPassword']);
     Route::post('extensions/{extension}/reset-provision-state', [ExtensionController::class, 'resetProvisionState']);
     Route::post('extensions/{extension}/provision-preview', [ExtensionController::class, 'previewProvision']);
+    Route::post('extensions/{extension}/voicemail-delete', [ExtensionController::class, 'deleteVoicemail']);
+    Route::post('extensions/{extension}/voicemail-reset-pin', [ExtensionController::class, 'resetVoicemailPin']);
+    Route::post('extensions/{extension}/phone-notify', [ExtensionController::class, 'phoneNotify']);
+    Route::post('extensions/{extension}/phone-sync', [ExtensionController::class, 'phoneSync']);
     Route::delete('extensions/{extension}', [ExtensionController::class, 'delete']);
 
     Route::get('conferences', [ConferenceController::class, 'index']);
@@ -323,6 +328,7 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
  */
     Route::get('customapps', [CustomAppController::class, 'index']);
     Route::get('customapps/{customapp}', [CustomAppController::class, 'show']);
+    Route::get('customapps/{customapp}/xref', [CustomAppController::class, 'xref']);
     Route::post('customapps', [CustomAppController::class, 'save']);
     Route::put('customapps/{customapp}', [CustomAppController::class, 'update']);
     Route::delete('customapps/{customapp}', [CustomAppController::class, 'delete']);
