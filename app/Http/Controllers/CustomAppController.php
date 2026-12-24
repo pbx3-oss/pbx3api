@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\EnforcesClusterScope;
 use App\Models\CustomApp;
+use App\Support\DestinationXref;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Validator;
@@ -10,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 class CustomAppController extends Controller
 {
+    use EnforcesClusterScope;
+
     //
 
     private $updateableColumns = [
@@ -48,6 +52,18 @@ class CustomAppController extends Controller
     public function show (CustomApp $customapp) {
 
     	return response()->json($customapp, 200);
+    }
+
+    /**
+     * Same-tenant destinations that reference this custom app.
+     */
+    public function xref(CustomApp $customapp, DestinationXref $xref)
+    {
+        $this->assertModelClusterAllowed($customapp);
+
+        return response()->json([
+            'refs' => $xref->forCustomApp((string) $customapp->pkey, (string) ($customapp->cluster ?? '')),
+        ], 200);
     }
 
 /**

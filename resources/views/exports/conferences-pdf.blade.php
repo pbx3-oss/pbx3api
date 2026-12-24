@@ -24,6 +24,7 @@
                 <th>Name</th>
                 <th>Type</th>
                 <th>Active</th>
+                <th>Status</th>
             </tr>
         </thead>
         <tbody>
@@ -35,6 +36,7 @@
                 <td>{{ $c->cname ?? '—' }}</td>
                 <td>{{ $c->type ?? '—' }}</td>
                 <td>{{ $c->active ?? '—' }}</td>
+                <td>{{ $c->status ?? '—' }}</td>
             </tr>
             @endforeach
         </tbody>

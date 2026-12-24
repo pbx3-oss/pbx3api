@@ -41,6 +41,8 @@ class Tenant extends Model
         'maxin' => 'integer',
         'maxout' => 'integer',
         'operator' => 'integer',
+        'padminpass' => 'integer',
+        'puserpass' => 'integer',
         'play_beep' => 'integer',
         'play_busy' => 'integer',
         'play_congested' => 'integer',
@@ -59,7 +61,7 @@ class Tenant extends Model
     /**
      * Mass-assignable (whitelist). Schema: cluster.
      * Excludes id, shortuid, pkey, z_* and system-only/deprecated fields:
-     *  acl, extblklist, include, name, number_range_regex, oclo, padminpass, puserpass,
+     *  acl, extblklist, include, name, number_range_regex, oclo,
      *  pickupgroup, recused, routeoverride, vxt.
      */
     protected $fillable = [
@@ -111,6 +113,8 @@ class Tenant extends Model
         'monitor_out',
         'monitor_stage',
         'operator',
+        'padminpass',
+        'puserpass',
         'play_beep',
         'play_busy',
         'play_congested',

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\EnforcesClusterScope;
 use App\Models\Agent;
+use App\Support\AsteriskCliLive;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
@@ -44,13 +45,27 @@ class AgentController extends Controller
  */
     public function index (Agent $agent) {
 
-    	return $this->applyClusterScope(Agent::query())->orderBy('pkey','asc')->get();
+    	$agents = $this->applyClusterScope(Agent::query())->orderBy('pkey','asc')->get();
+        $live = AsteriskCliLive::agentLogins();
+        foreach ($agents as $row) {
+            $row->makeVisible('passwd');
+            $cluster = (string) ($row->cluster ?? '');
+            $pkey = (string) ($row->pkey ?? '');
+            if (! $live['available']) {
+                $row->state = 'Unknown';
+            } else {
+                $ext = $live['logins'][$cluster][$pkey] ?? '';
+                $row->state = $ext !== '' ? $ext : 'Logged out';
+            }
+        }
+
+    	return $agents;
     }
 
     /** Export agents list as PDF. Same dataset as index with tenant_pkey resolved. */
     public function exportPdf()
     {
-        $agents = $this->applyClusterScope(Agent::query())->orderBy('pkey', 'asc')->get();
+        $agents = $this->index(new Agent);
         attach_tenant_pkey_to_collection($agents);
         return Pdf::loadView('exports.agents-pdf', ['agents' => $agents])
             ->setPaper('a4', 'landscape')

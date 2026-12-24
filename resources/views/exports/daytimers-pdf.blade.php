@@ -23,6 +23,8 @@
                 <th>Start</th>
                 <th>End</th>
                 <th>Day of week</th>
+                <th>Month</th>
+                <th>Date</th>
                 <th>Mode</th>
                 <th>Pri</th>
                 <th>Description</th>
@@ -65,6 +67,8 @@
                 <td>{{ $start }}</td>
                 <td>{{ $end }}</td>
                 <td>{{ $dowLabel }}</td>
+                <td>{{ (($d->month ?? '*') === '*' || ($d->month ?? '') === '') ? 'Any' : $d->month }}</td>
+                <td>{{ (($d->datemonth ?? '*') === '*' || ($d->datemonth ?? '') === '') ? 'Any' : $d->datemonth }}</td>
                 <td>{{ $mode }}</td>
                 <td>{{ $d->priority ?? 0 }}</td>
                 <td>{{ $d->description ?? '—' }}</td>

@@ -104,6 +104,12 @@ class DayTimerController extends Controller
         if ($request->has('priority')) {
             $daytimer->priority = (int) $request->input('priority');
         }
+        if (! $request->filled('datemonth')) {
+            $daytimer->datemonth = '*';
+        }
+        if (! $request->filled('month')) {
+            $daytimer->month = '*';
+        }
         $daytimer->id = generate_ksuid();
         $daytimer->shortuid = generate_shortuid();
         $daytimer->pkey = $this->nextPkey();

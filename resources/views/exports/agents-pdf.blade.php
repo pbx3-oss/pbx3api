@@ -23,6 +23,12 @@
                 <th>Name</th>
                 <th>Q1</th>
                 <th>Q2</th>
+                <th>Q3</th>
+                <th>Q4</th>
+                <th>Q5</th>
+                <th>Q6</th>
+                <th>PIN</th>
+                <th>State</th>
             </tr>
         </thead>
         <tbody>
@@ -33,6 +39,12 @@
                 <td>{{ $a->cname ?? $a->name ?? '—' }}</td>
                 <td>{{ trim($a->queue1 ?? '') ?: '—' }}</td>
                 <td>{{ trim($a->queue2 ?? '') ?: '—' }}</td>
+                <td>{{ trim($a->queue3 ?? '') ?: '—' }}</td>
+                <td>{{ trim($a->queue4 ?? '') ?: '—' }}</td>
+                <td>{{ trim($a->queue5 ?? '') ?: '—' }}</td>
+                <td>{{ trim($a->queue6 ?? '') ?: '—' }}</td>
+                <td>{{ $a->passwd ?? '—' }}</td>
+                <td>{{ $a->state ?? '—' }}</td>
             </tr>
             @endforeach
         </tbody>

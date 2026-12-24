@@ -17,8 +17,11 @@ use App\Models\IpPhoneCosClosed;
 use App\Models\ClassOfService;
 use App\Models\CosProfile;
 use App\CustomClasses\Ami;
+use App\Support\DestinationXref;
 use App\Support\LineTestExtension;
+use App\Support\PhoneNotify;
 use App\Support\ProvisionUrl;
+use App\Support\VoicemailAdmin;
 use App\Support\ProvisionStreamSupport;
 use App\Services\Fleet\ProvisionMacIndexSync;
 use App\Services\Provision\ProvisionOuiMapper;
@@ -427,6 +430,151 @@ class ExtensionController extends Controller
         $this->syncSrkTwinAstdb($created);
 
         return response()->json($this->enrichProvisionFields($created), 201);
+    }
+
+    /**
+     * Bulk create extensions. Start pkey increments; optional MAC list (one per extension).
+     * Adopt / VXT are not supported. Cap 64.
+     */
+    public function saveBulk(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'pkey' => 'required',
+            'cluster' => 'required|exists:cluster,pkey',
+            'extensionType' => 'required|in:SIP,WebRTC',
+            'blksize' => 'nullable|integer|min:1|max:64',
+            'quantity' => 'nullable|integer|min:1|max:64',
+            'macblock' => 'nullable|string|max:8192',
+        ]);
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $clusterShortuid = cluster_identifier_to_shortuid($request->input('cluster'));
+        if ($clusterShortuid === null) {
+            return response()->json(['cluster' => ['Invalid or missing cluster.']], 422);
+        }
+        $this->assertClusterAllowed($clusterShortuid);
+        $extLen = ExtLenPolicy::forClusterIdentifier($clusterShortuid);
+
+        $macs = $this->parseMacBlock((string) $request->input('macblock', ''));
+        if ($macs === false) {
+            return response()->json(['macblock' => ['Each MAC must be 12 hex digits.']], 422);
+        }
+
+        $quantity = (int) ($request->input('blksize') ?? $request->input('quantity') ?? 0);
+        if ($macs !== []) {
+            if ($quantity > 0 && $quantity !== count($macs)) {
+                return response()->json(['blksize' => ['Quantity must match the number of MAC addresses.']], 422);
+            }
+            $quantity = count($macs);
+        }
+        if ($quantity < 1) {
+            $quantity = 1;
+        }
+        if ($quantity > 64) {
+            return response()->json(['blksize' => ['Create at most 64 extensions at a time.']], 422);
+        }
+
+        $start = trim((string) $request->input('pkey'));
+        if (! ExtLenPolicy::isValidExtensionPkey($start, $extLen) || ! ctype_digit($start)) {
+            return response()->json(['pkey' => [ExtLenPolicy::extensionPkeyValidationMessage($extLen)]], 422);
+        }
+
+        $pkeys = [];
+        $cur = $start;
+        for ($i = 0; $i < $quantity; $i++) {
+            if ($cur === null || ! ExtLenPolicy::isValidExtensionPkey($cur, $extLen)) {
+                return response()->json(['pkey' => ['Extension numbers overflow tenant extension length.']], 422);
+            }
+            if (Extension::where('pkey', $cur)->where('cluster', $clusterShortuid)->exists()) {
+                return response()->json(['save' => ['Duplicate extension - '.$cur.' in this tenant.']], 422);
+            }
+            $pkeys[] = $cur;
+            $cur = $this->nextBulkPkey($cur, $extLen);
+        }
+
+        foreach ($macs as $mac) {
+            if (Extension::where('macaddr', $mac)->exists()) {
+                return response()->json(['macblock' => ['MAC '.$mac.' already exists.']], 422);
+            }
+        }
+
+        $created = [];
+        foreach ($pkeys as $i => $pkey) {
+            $payload = $request->all();
+            unset($payload['blksize'], $payload['quantity'], $payload['macblock']);
+            $payload['pkey'] = $pkey;
+            if (isset($macs[$i])) {
+                $payload['macaddr'] = $macs[$i];
+            } else {
+                unset($payload['macaddr']);
+            }
+            if ($quantity > 1 && isset($payload['desc']) && trim((string) $payload['desc']) !== '') {
+                $payload['desc'] = trim((string) $payload['desc']).' '.$pkey;
+            }
+            $sub = Request::create('/api/extensions', 'POST', $payload);
+            $sub->setUserResolver($request->getUserResolver());
+            $res = $this->save($sub);
+            $status = $res->getStatusCode();
+            if ($status !== 201) {
+                return response()->json([
+                    'message' => 'Bulk create stopped at '.$pkey,
+                    'created' => $created,
+                    'error' => $res->getData(true),
+                ], $status >= 400 ? $status : 409);
+            }
+            $created[] = $res->getData(true);
+        }
+
+        return response()->json([
+            'created' => $created,
+            'count' => count($created),
+        ], 201);
+    }
+
+    /**
+     * @return list<string>|false
+     */
+    private function parseMacBlock(string $raw): array|false
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return [];
+        }
+        $parts = preg_split('/[\s,;]+/', $raw) ?: [];
+        $macs = [];
+        $seen = [];
+        foreach ($parts as $part) {
+            $mac = strtolower(preg_replace('/[^0-9a-fA-F]/', '', $part) ?? '');
+            if ($mac === '') {
+                continue;
+            }
+            if (! preg_match('/^[0-9a-f]{12}$/', $mac)) {
+                return false;
+            }
+            if (isset($seen[$mac])) {
+                return false;
+            }
+            $seen[$mac] = true;
+            $macs[] = $mac;
+        }
+
+        return $macs;
+    }
+
+    private function nextBulkPkey(string $pkey, int $extLen): ?string
+    {
+        $width = strlen($pkey);
+        $next = (string) (((int) $pkey) + 1);
+        if (strlen($next) > $extLen) {
+            return null;
+        }
+        if (strlen($next) < $width) {
+            $next = str_pad($next, $width, '0', STR_PAD_LEFT);
+        }
+
+        return $next;
     }
 
 /**
@@ -1501,5 +1649,117 @@ class ExtensionController extends Controller
 			]);
 		}
 	}
+
+    /**
+     * Same-tenant destinations that reference this extension.
+     */
+    public function xref(Extension $extension, DestinationXref $xref)
+    {
+        $this->assertModelClusterAllowed($extension);
+
+        return response()->json([
+            'refs' => $xref->forExtension((string) $extension->pkey, (string) ($extension->cluster ?? '')),
+        ], 200);
+    }
+
+    /**
+     * Delete messages in this extension's mailbox (sail65 vdelete).
+     */
+    public function deleteVoicemail(Extension $extension, VoicemailAdmin $voicemail)
+    {
+        $this->assertModelClusterAllowed($extension);
+        if (! $this->extensionHasMailbox($extension)) {
+            return response()->json(['Error' => 'This extension has no voicemail box'], 422);
+        }
+        [$ok, $err] = $voicemail->deleteMessages((string) ($extension->cluster ?? ''), (string) $extension->pkey);
+        if (! $ok) {
+            return response()->json(['Error' => $err ?? 'Could not delete voicemail'], 502);
+        }
+
+        return response()->json(['ok' => true, 'message' => 'Voicemail deleted'], 200);
+    }
+
+    /**
+     * Reset mailbox PIN to the extension number (sail65 vreset).
+     */
+    public function resetVoicemailPin(Extension $extension, VoicemailAdmin $voicemail)
+    {
+        $this->assertModelClusterAllowed($extension);
+        if (! $this->extensionHasMailbox($extension)) {
+            return response()->json(['Error' => 'This extension has no voicemail box'], 422);
+        }
+        [$ok, $err] = $voicemail->resetPin((string) ($extension->cluster ?? ''), (string) $extension->pkey);
+        if (! $ok) {
+            $code = str_contains((string) $err, 'Commit first') ? 409 : 502;
+
+            return response()->json(['Error' => $err ?? 'Could not reset voicemail PIN'], $code);
+        }
+
+        return response()->json(['ok' => true, 'message' => 'Voicemail PIN reset to the extension number'], 200);
+    }
+
+    /**
+     * Reboot / check-sync the registered desk (sail65 notify).
+     */
+    public function phoneNotify(Extension $extension, PhoneNotify $notify)
+    {
+        return $this->sendPhoneNotify($extension, $notify, 'notify');
+    }
+
+    /**
+     * Push vendor check-cfg to the registered desk (sail65 sync).
+     */
+    public function phoneSync(Extension $extension, PhoneNotify $notify)
+    {
+        return $this->sendPhoneNotify($extension, $notify, 'sync');
+    }
+
+    private function extensionHasMailbox(Extension $extension): bool
+    {
+        $box = trim((string) ($extension->dvrvmail ?? ''));
+
+        return strcasecmp($box, 'None') !== 0;
+    }
+
+    private function sendPhoneNotify(Extension $extension, PhoneNotify $notify, string $action)
+    {
+        $this->assertModelClusterAllowed($extension);
+        $device = trim((string) ($extension->device ?? ''));
+        if (strcasecmp($device, 'WebRTC') === 0 || strcasecmp((string) ($extension->technology ?? ''), 'SIP') !== 0) {
+            return response()->json(['Error' => 'Phone notify is only for SIP desks'], 422);
+        }
+        $endpoint = trim((string) ($extension->shortuid ?? ''));
+        if ($endpoint === '') {
+            return response()->json(['Error' => 'Extension shortuid is missing'], 409);
+        }
+
+        try {
+            $amiHandle = get_ami_handle();
+            $live = pjsip_endpoint_live($amiHandle, $endpoint);
+            $amiHandle->logout();
+        } catch (\Throwable $e) {
+            return response()->json(['Error' => 'Could not read phone registration', 'detail' => $e->getMessage()], 502);
+        }
+        $ip = trim((string) ($live['ip'] ?? ''));
+        if ($ip === '' || strcasecmp($ip, 'Unknown') === 0) {
+            return response()->json(['Error' => 'Phone is not registered'], 409);
+        }
+
+        $vendorHint = trim((string) ($extension->handset_label ?? ''));
+        if ($vendorHint === '') {
+            $vendorHint = $device;
+        }
+        [$ok, $err, $out] = $notify->send($action, $endpoint, $vendorHint);
+        if (! $ok) {
+            return response()->json(['Error' => $err ?? 'Phone notify failed'], 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'action' => $action,
+            'endpoint' => $endpoint,
+            'detail' => $out,
+        ], 200);
+    }
 
 }

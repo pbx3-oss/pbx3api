@@ -24,6 +24,7 @@ use App\Http\Controllers\DestinationController;
 use App\Http\Controllers\HelpCoreController;
 use App\Http\Controllers\ExtensionController;
 use App\Http\Controllers\Fail2banController;
+use App\Http\Controllers\FactoryResetController;
 use App\Http\Controllers\FirewallController;
 use App\Http\Controllers\GreetingController;
 use App\Http\Controllers\GreetingRecordController;
@@ -142,9 +143,11 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
     Route::get('extensions/live', [ExtensionController::class, 'indexLive']);
     Route::get('extensions/export/pdf', [ExtensionController::class, 'exportPdf']);
     Route::post('extensions/line-test/ensure', [ExtensionController::class, 'ensureLineTest']);
+    Route::post('extensions/bulk', [ExtensionController::class, 'saveBulk']);
     Route::get('extensions/{extension}', [ExtensionController::class, 'show']);
     Route::get('extensions/{extension}/runtime', [ExtensionController::class, 'showruntime']);
     Route::get('extensions/{extension}/cos', [ExtensionController::class, 'showcos']);
+    Route::get('extensions/{extension}/xref', [ExtensionController::class, 'xref']);
     Route::post('extensions', [ExtensionController::class, 'save']);
     Route::put('extensions/{extension}', [ExtensionController::class, 'update']);
     Route::put('extensions/{extension}/runtime', [ExtensionController::class, 'updateruntime']);
@@ -152,6 +155,10 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
     Route::post('extensions/{extension}/regenerate-sip-password', [ExtensionController::class, 'regenerateSipPassword']);
     Route::post('extensions/{extension}/reset-provision-state', [ExtensionController::class, 'resetProvisionState']);
     Route::post('extensions/{extension}/provision-preview', [ExtensionController::class, 'previewProvision']);
+    Route::post('extensions/{extension}/voicemail-delete', [ExtensionController::class, 'deleteVoicemail']);
+    Route::post('extensions/{extension}/voicemail-reset-pin', [ExtensionController::class, 'resetVoicemailPin']);
+    Route::post('extensions/{extension}/phone-notify', [ExtensionController::class, 'phoneNotify']);
+    Route::post('extensions/{extension}/phone-sync', [ExtensionController::class, 'phoneSync']);
     Route::delete('extensions/{extension}', [ExtensionController::class, 'delete']);
 
     Route::get('conferences', [ConferenceController::class, 'index']);
@@ -323,6 +330,7 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
  */
     Route::get('customapps', [CustomAppController::class, 'index']);
     Route::get('customapps/{customapp}', [CustomAppController::class, 'show']);
+    Route::get('customapps/{customapp}/xref', [CustomAppController::class, 'xref']);
     Route::post('customapps', [CustomAppController::class, 'save']);
     Route::put('customapps/{customapp}', [CustomAppController::class, 'update']);
     Route::delete('customapps/{customapp}', [CustomAppController::class, 'delete']);
@@ -355,6 +363,11 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
     Route::post('fail2ban/whitelist', [Fail2banController::class, 'whitelistAdd']);
     Route::post('fail2ban/whitelist/remove', [Fail2banController::class, 'whitelistRemove']);
     Route::put('fail2ban/jails/asterisk', [Fail2banController::class, 'asteriskJail']);
+
+/**
+ * Factory reset (admin). Password confirm + selected wipes.
+ */
+    Route::post('factory-reset', [FactoryResetController::class, 'save']);
 
 /**
  * Asterisk config files (/etc/asterisk)
@@ -412,6 +425,7 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
     Route::post('certificates/letsencrypt/setup', [CertificateController::class, 'setup']);
     Route::post('certificates/letsencrypt/sync', [CertificateController::class, 'sync']);
     Route::post('certificates/letsencrypt/renew', [CertificateController::class, 'renew']);
+    Route::delete('certificates/letsencrypt', [CertificateController::class, 'letsencryptDestroy']);
     Route::get('certificates/custom', [CertificateController::class, 'customIndex']);
     Route::post('certificates/custom', [CertificateController::class, 'customStore']);
     Route::delete('certificates/custom', [CertificateController::class, 'customDestroy']);
