@@ -114,7 +114,7 @@ These endpoints require the **admin** ability.
 | GET | /auth/users/name/{name} | User(s) by name |
 | GET | /auth/users/endpoint/{endpoint} | User(s) by endpoint |
 | DELETE | /auth/users/revoke/{id} | Revoke all tokens for user id |
-| DELETE | /auth/users/{id} | Delete user by id |
+| DELETE | /auth/users/{id} | Delete user by id. Users with the `admin` ability cannot be deleted |
 
 ---
 

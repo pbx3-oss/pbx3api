@@ -614,6 +614,7 @@ class AuthController extends Controller
 
     /**
      * Delete user by id (and revoke tokens).
+     * Users with the admin ability cannot be deleted.
      */
     public function delete($id)
     {
@@ -621,6 +622,12 @@ class AuthController extends Controller
         if (! $user) {
             return response()->json([
                 'message' => "User $id not found"], 404);
+        }
+
+        if ($user->isAdminAbility()) {
+            return response()->json([
+                'message' => 'Admin users cannot be deleted.',
+            ], 422);
         }
 
         $user->tokens()->delete();
