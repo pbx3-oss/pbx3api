@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
 class AsteriskFileController extends Controller
 {
     /** Filenames that are view-only (not editable) in the UI. */
-    private const READONLY_FILES = [
+    public const READONLY_FILES = [
         'extensions.conf',
         'extensions_presets.conf',
         'extensions_withhold_clid.conf',
@@ -34,15 +34,23 @@ class AsteriskFileController extends Controller
         'pjsip_globals.conf',
         'pjsip_notify.conf',
         'pjsip_ready_phones.conf',
+        'pjsip_ready_trunks.conf',
         'pjsip_ready_webrtc.conf',
         'pjsip_transport.conf',
         'queues.conf',
         'queues_header.conf',
+        'ready_parks.conf',
+        'ready_queues.conf',
         'res_parking.conf',
         'vmail_header.conf',
         'vmail_layout.conf',
         'voicemail.conf',
     ];
+
+    public static function isReadonly(string $filename): bool
+    {
+        return in_array($filename, self::READONLY_FILES, true);
+    }
 
     private const ASTERISK_DIR = '/etc/asterisk';
 
@@ -62,7 +70,6 @@ class AsteriskFileController extends Controller
         if ($err !== null) {
             return response()->json(['message' => 'Failed to list Asterisk directory', 'detail' => $err], 502);
         }
-        $readonlySet = array_fill_keys(self::READONLY_FILES, true);
         $lines = array_filter(preg_split('/\r?\n/', $output ?? ''));
         $files = [];
         foreach ($lines as $line) {
@@ -72,7 +79,7 @@ class AsteriskFileController extends Controller
             }
             $files[] = [
                 'filename' => $name,
-                'readonly' => isset($readonlySet[$name]),
+                'readonly' => self::isReadonly($name),
             ];
         }
         sort($files);
@@ -92,7 +99,7 @@ class AsteriskFileController extends Controller
         if ($err !== null) {
             return response()->json(['message' => 'Failed to read file', 'detail' => $err], 502);
         }
-        $readonly = in_array($filename, self::READONLY_FILES, true);
+        $readonly = self::isReadonly($filename);
         return response()->json([
             'filename' => $filename,
             'content' => $output ?? '',
@@ -108,7 +115,7 @@ class AsteriskFileController extends Controller
         if (!self::isValidFilename($filename)) {
             return response()->json(['message' => 'Invalid filename'], 422);
         }
-        if (in_array($filename, self::READONLY_FILES, true)) {
+        if (self::isReadonly($filename)) {
             return response()->json(['message' => 'This file is read-only and cannot be edited'], 403);
         }
         $content = $request->input('content');
