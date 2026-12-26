@@ -5,10 +5,13 @@ uses(Tests\TestCase::class);
 use App\Services\Cdr\CdrIndexService;
 use App\Services\Cdr\CdrRetentionService;
 use App\Services\Directory\LogRetentionService;
+use App\Services\HomePulseService;
+use App\Support\SiteTimezone;
+use Tests\TestCase;
 
 function pbx3MakeCdrDb(string $path): void
 {
-    $pdo = new \PDO('sqlite:'.$path);
+    $pdo = new PDO('sqlite:'.$path);
     $pdo->exec('CREATE TABLE cdr (
         calldate TEXT, clid TEXT, src TEXT, dst TEXT, dcontext TEXT,
         channel TEXT, dstchannel TEXT, lastapp TEXT, lastdata TEXT,
@@ -45,25 +48,26 @@ test('CdrIndexService lists and filters by search', function () {
 
 test('CdrIndexService volumeLast24h and outcomeToday aggregate dispositions', function () {
     $path = sys_get_temp_dir().'/pbx3-cdr-agg-'.bin2hex(random_bytes(4)).'.db';
-    $pdo = new \PDO('sqlite:'.$path);
+    $pdo = new PDO('sqlite:'.$path);
     $pdo->exec('CREATE TABLE cdr (
         calldate TEXT, clid TEXT, src TEXT, dst TEXT, dcontext TEXT,
         channel TEXT, dstchannel TEXT, lastapp TEXT, lastdata TEXT,
         duration INTEGER, billsec INTEGER, disposition TEXT, amaflags INTEGER,
         accountcode TEXT, uniqueid TEXT, userfield TEXT, linkedid TEXT
     )');
-    $ins = $pdo->prepare('INSERT INTO cdr (calldate, disposition, accountcode, uniqueid)
-        VALUES (?, ?, ?, ?)');
+    $ins = $pdo->prepare('INSERT INTO cdr (calldate, disposition, accountcode, uniqueid, channel, dstchannel)
+        VALUES (?, ?, ?, ?, ?, ?)');
 
-    $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
     $hour = $now->setTime((int) $now->format('H'), 0, 0);
-    $today = (new \DateTimeImmutable('today', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
-    $ins->execute([$hour->format('Y-m-d H:i:s'), 'ANSWERED', 'default', 'u1']);
-    $ins->execute([$hour->format('Y-m-d H:i:s'), 'NO ANSWER', 'default', 'u2']);
-    $ins->execute([$hour->format('Y-m-d H:i:s'), 'BUSY', 'tenant1', 'u3']);
-    $ins->execute([$today, 'FAILED', 'default', 'u4']);
+    $today = (new DateTimeImmutable('today', new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+    $local = 'PJSIP/k16798-0001';
+    $ins->execute([$hour->format('Y-m-d H:i:s'), 'ANSWERED', 'default', 'u1', $local, 'PJSIP/g14gsg-0002']);
+    $ins->execute([$hour->format('Y-m-d H:i:s'), 'NO ANSWER', 'default', 'u2', $local, '']);
+    $ins->execute([$hour->format('Y-m-d H:i:s'), 'BUSY', 'tenant1', 'u3', $local, '']);
+    $ins->execute([$today, 'FAILED', 'default', 'u4', $local, '']);
     // Outside 24h window
-    $ins->execute([$hour->modify('-30 hours')->format('Y-m-d H:i:s'), 'ANSWERED', 'default', 'u-old']);
+    $ins->execute([$hour->modify('-30 hours')->format('Y-m-d H:i:s'), 'ANSWERED', 'default', 'u-old', $local, '']);
 
     config([
         'pbx3_cdr.sqlite_path' => $path,
@@ -95,7 +99,7 @@ test('CdrIndexService volumeLast24h and outcomeToday aggregate dispositions', fu
 
 test('CdrIndexService outcomeToday uses site midnight over UTC storage', function () {
     $path = sys_get_temp_dir().'/pbx3-cdr-tz-'.bin2hex(random_bytes(4)).'.db';
-    $pdo = new \PDO('sqlite:'.$path);
+    $pdo = new PDO('sqlite:'.$path);
     $pdo->exec('CREATE TABLE cdr (
         calldate TEXT, disposition TEXT, accountcode TEXT, uniqueid TEXT
     )');
@@ -115,7 +119,7 @@ test('CdrIndexService outcomeToday uses site midnight over UTC storage', functio
     // Freeze "now" relative to the fixture day by relying on real clock — instead
     // assert via calendarDayBoundUtc / todayStart when "today" is 2026-08-01 Eastern.
     // Simulate by checking filter bounds: site 2026-08-01 → UTC from 04:00.
-    $from = \App\Support\SiteTimezone::calendarDayBoundUtc('2026-08-01', false);
+    $from = SiteTimezone::calendarDayBoundUtc('2026-08-01', false);
     expect($from)->toBe('2026-08-01 04:00:00');
 
     $svc = new CdrIndexService;
@@ -129,11 +133,11 @@ test('CdrIndexService outcomeToday uses site midnight over UTC storage', functio
 });
 
 test('HomePulseService parseInclude defaults and filters', function () {
-    expect(\App\Services\HomePulseService::parseInclude(null))
+    expect(HomePulseService::parseInclude(null))
         ->toBe(['system', 'live', 'cdr'])
-        ->and(\App\Services\HomePulseService::parseInclude('cdr,live'))
+        ->and(HomePulseService::parseInclude('cdr,live'))
         ->toBe(['cdr', 'live'])
-        ->and(\App\Services\HomePulseService::parseInclude('bogus'))
+        ->and(HomePulseService::parseInclude('bogus'))
         ->toBe(['system', 'live', 'cdr']);
 });
 
@@ -142,7 +146,7 @@ test('HomePulseService pulse respects include and returns system without AMI', f
     // Missing file → cdr available false
     config(['pbx3_cdr.sqlite_path' => $path]);
 
-    $svc = new \App\Services\HomePulseService(new CdrIndexService);
+    $svc = new HomePulseService(new CdrIndexService);
     $onlyCdr = $svc->pulse(['cdr']);
     expect($onlyCdr)->toHaveKey('cdr')
         ->and($onlyCdr)->not->toHaveKey('system')
