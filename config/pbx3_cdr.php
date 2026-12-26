@@ -34,4 +34,11 @@ return [
      */
     'home_country_code' => env('PBX3_CDR_HOME_CC', '44'),
 
+    /**
+     * Optional trunk peer override for tests. Null → read instance trunks.pkey.
+     *
+     * @var list<string>|null
+     */
+    'trunk_peers' => null,
+
 ];

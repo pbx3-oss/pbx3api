@@ -68,13 +68,32 @@ class HomePulseService
                 $out['cdr'] = [
                     'available' => false,
                     'timezone' => SiteTimezone::id(),
-                    'volume_24h' => ['labels' => [], 'answered' => [], 'other' => []],
+                    'volume_24h' => [
+                        'labels' => [],
+                        'answered' => [],
+                        'other' => [],
+                        'inbound_answered' => [],
+                        'inbound_other' => [],
+                    ],
                     'outcome_today' => [
                         'answered' => 0,
                         'no_answer' => 0,
                         'busy' => 0,
                         'failed' => 0,
                         'other' => 0,
+                        'inbound' => [
+                            'answered' => 0,
+                            'no_answer' => 0,
+                            'busy' => 0,
+                            'failed' => 0,
+                            'other' => 0,
+                        ],
+                    ],
+                    'direction_today' => [
+                        'inbound' => 0,
+                        'internal' => 0,
+                        'outbound' => 0,
+                        'total' => 0,
                     ],
                     'dest_where_today' => [
                         'internal' => 0,
@@ -395,8 +414,9 @@ class HomePulseService
      * }  $filters
      * @return array{
      *   available: bool,
-     *   volume_24h: array{labels: list<string>, answered: list<int>, other: list<int>},
-     *   outcome_today: array{answered: int, no_answer: int, busy: int, failed: int, other: int}
+     *   volume_24h: array{labels: list<string>, answered: list<int>, other: list<int>, inbound_answered: list<int>, inbound_other: list<int>},
+     *   outcome_today: array{answered: int, no_answer: int, busy: int, failed: int, other: int, inbound: array<string, int>},
+     *   direction_today: array{inbound: int, internal: int, outbound: int, total: int}
      * }
      */
     public function cdrPulse(array $filters = []): array
@@ -411,14 +431,16 @@ class HomePulseService
         if ($scopeKey === '') {
             $scopeKey = 'all';
         }
-        $scopeKey .= '|tz:'.SiteTimezone::id();
+        $scopeKey .= '|tz:'.SiteTimezone::id().'|dir:2';
 
         return $this->rememberOrCompute('home_pulse:cdr:'.$scopeKey, self::TTL_CDR, function () use ($filters) {
             $volume = $this->cdr->volumeLast24h($filters);
             $outcome = $this->cdr->outcomeToday($filters);
+            $direction = $this->cdr->directionToday($filters);
             $dest = $this->cdr->destWhereToday($filters);
             $available = ($volume['available'] ?? false) && ($outcome['available'] ?? false);
             $timezone = (string) ($volume['timezone'] ?? $outcome['timezone'] ?? SiteTimezone::id());
+            $inboundOutcome = is_array($outcome['inbound'] ?? null) ? $outcome['inbound'] : [];
 
             return [
                 'available' => $available,
@@ -427,6 +449,8 @@ class HomePulseService
                     'labels' => $volume['labels'] ?? [],
                     'answered' => $volume['answered'] ?? [],
                     'other' => $volume['other'] ?? [],
+                    'inbound_answered' => $volume['inbound_answered'] ?? [],
+                    'inbound_other' => $volume['inbound_other'] ?? [],
                 ],
                 'outcome_today' => [
                     'answered' => (int) ($outcome['answered'] ?? 0),
@@ -434,6 +458,19 @@ class HomePulseService
                     'busy' => (int) ($outcome['busy'] ?? 0),
                     'failed' => (int) ($outcome['failed'] ?? 0),
                     'other' => (int) ($outcome['other'] ?? 0),
+                    'inbound' => [
+                        'answered' => (int) ($inboundOutcome['answered'] ?? 0),
+                        'no_answer' => (int) ($inboundOutcome['no_answer'] ?? 0),
+                        'busy' => (int) ($inboundOutcome['busy'] ?? 0),
+                        'failed' => (int) ($inboundOutcome['failed'] ?? 0),
+                        'other' => (int) ($inboundOutcome['other'] ?? 0),
+                    ],
+                ],
+                'direction_today' => [
+                    'inbound' => (int) ($direction['inbound'] ?? 0),
+                    'internal' => (int) ($direction['internal'] ?? 0),
+                    'outbound' => (int) ($direction['outbound'] ?? 0),
+                    'total' => (int) ($direction['total'] ?? 0),
                 ],
                 'dest_where_today' => [
                     'internal' => (int) ($dest['internal'] ?? 0),
@@ -453,6 +490,7 @@ class HomePulseService
      * framework/cache after sudo artisan), still return a fresh compute.
      *
      * @template T
+     *
      * @param  callable(): T  $compute
      * @return T
      */

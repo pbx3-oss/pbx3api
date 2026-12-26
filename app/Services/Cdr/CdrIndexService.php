@@ -109,7 +109,9 @@ class CdrIndexService
      *   timezone: string,
      *   labels: list<string>,
      *   answered: list<int>,
-     *   other: list<int>
+     *   other: list<int>,
+     *   inbound_answered: list<int>,
+     *   inbound_other: list<int>
      * }
      */
     public function volumeLast24h(array $filters = []): array
@@ -121,6 +123,8 @@ class CdrIndexService
             'labels' => [],
             'answered' => [],
             'other' => [],
+            'inbound_answered' => [],
+            'inbound_other' => [],
         ];
 
         if (! $this->isAvailable()) {
@@ -137,36 +141,46 @@ class CdrIndexService
             'from' => $startBound,
         ]);
 
-        $pdo = $this->openReadOnly();
-        [$whereSql, $params] = $this->buildWhere($aggFilters);
-
-        $sql = 'SELECT strftime(\'%Y-%m-%d %H:00:00\', calldate) AS bucket,'
-            .' SUM(CASE WHEN UPPER(disposition) = \'ANSWERED\' THEN 1 ELSE 0 END) AS answered,'
-            .' SUM(CASE WHEN UPPER(disposition) != \'ANSWERED\' OR disposition IS NULL THEN 1 ELSE 0 END) AS other'
-            .' FROM cdr'.$whereSql
-            .' GROUP BY bucket'
-            .' ORDER BY bucket';
-
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $direction = new CdrDirectionClassifier;
         $byBucket = [];
-        foreach ($rows as $row) {
-            $byBucket[(string) $row['bucket']] = [
-                'answered' => (int) ($row['answered'] ?? 0),
-                'other' => (int) ($row['other'] ?? 0),
-            ];
+        foreach ($this->homeOriginRows($aggFilters) as $row) {
+            $bucket = substr((string) ($row['calldate'] ?? ''), 0, 13).':00:00';
+            if (! isset($byBucket[$bucket])) {
+                $byBucket[$bucket] = [
+                    'answered' => 0,
+                    'other' => 0,
+                    'inbound_answered' => 0,
+                    'inbound_other' => 0,
+                ];
+            }
+            $answered = strtoupper((string) ($row['disposition'] ?? '')) === 'ANSWERED';
+            if ($answered) {
+                $byBucket[$bucket]['answered']++;
+            } else {
+                $byBucket[$bucket]['other']++;
+            }
+            if ($direction->direction($row['channel'] ?? '', $row['dstchannel'] ?? '') === 'inbound') {
+                if ($answered) {
+                    $byBucket[$bucket]['inbound_answered']++;
+                } else {
+                    $byBucket[$bucket]['inbound_other']++;
+                }
+            }
         }
 
         $labels = [];
         $answered = [];
         $other = [];
+        $inboundAnswered = [];
+        $inboundOther = [];
         for ($i = 0; $i < 24; $i++) {
             $hour = $startHour->modify('+'.$i.' hours');
             $key = $hour->format('Y-m-d H:00:00');
             $labels[] = $hour->setTimezone($site)->format('H:00');
             $answered[] = (int) ($byBucket[$key]['answered'] ?? 0);
             $other[] = (int) ($byBucket[$key]['other'] ?? 0);
+            $inboundAnswered[] = (int) ($byBucket[$key]['inbound_answered'] ?? 0);
+            $inboundOther[] = (int) ($byBucket[$key]['inbound_other'] ?? 0);
         }
 
         return [
@@ -175,6 +189,8 @@ class CdrIndexService
             'labels' => $labels,
             'answered' => $answered,
             'other' => $other,
+            'inbound_answered' => $inboundAnswered,
+            'inbound_other' => $inboundOther,
         ];
     }
 
@@ -193,20 +209,73 @@ class CdrIndexService
      *   no_answer: int,
      *   busy: int,
      *   failed: int,
-     *   other: int
+     *   other: int,
+     *   inbound: array{answered: int, no_answer: int, busy: int, failed: int, other: int}
      * }
      */
     public function outcomeToday(array $filters = []): array
     {
         $timezone = SiteTimezone::id();
+        $emptyDisp = $this->emptyDispositionCounts();
+        $empty = array_merge([
+            'available' => false,
+            'timezone' => $timezone,
+        ], $emptyDisp, [
+            'inbound' => $emptyDisp,
+        ]);
+
+        if (! $this->isAvailable()) {
+            return $empty;
+        }
+
+        $aggFilters = array_merge($filters, [
+            'from' => SiteTimezone::todayStartUtc(),
+        ]);
+
+        $direction = new CdrDirectionClassifier;
+        $out = array_merge([
+            'available' => true,
+            'timezone' => $timezone,
+        ], $emptyDisp, [
+            'inbound' => $emptyDisp,
+        ]);
+
+        foreach ($this->homeOriginRows($aggFilters) as $row) {
+            $this->bumpDisposition($out, (string) ($row['disposition'] ?? ''));
+            if ($direction->direction($row['channel'] ?? '', $row['dstchannel'] ?? '') === 'inbound') {
+                $this->bumpDisposition($out['inbound'], (string) ($row['disposition'] ?? ''));
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Home calls today by direction (inbound / internal / outbound).
+     *
+     * @param  array{
+     *   accountcode?: string|null,
+     *   accountcodes?: list<string>|null
+     * }  $filters
+     * @return array{
+     *   available: bool,
+     *   timezone: string,
+     *   inbound: int,
+     *   internal: int,
+     *   outbound: int,
+     *   total: int
+     * }
+     */
+    public function directionToday(array $filters = []): array
+    {
+        $timezone = SiteTimezone::id();
         $empty = [
             'available' => false,
             'timezone' => $timezone,
-            'answered' => 0,
-            'no_answer' => 0,
-            'busy' => 0,
-            'failed' => 0,
-            'other' => 0,
+            'inbound' => 0,
+            'internal' => 0,
+            'outbound' => 0,
+            'total' => 0,
         ];
 
         if (! $this->isAvailable()) {
@@ -217,41 +286,20 @@ class CdrIndexService
             'from' => SiteTimezone::todayStartUtc(),
         ]);
 
-        $pdo = $this->openReadOnly();
-        [$whereSql, $params] = $this->buildWhere($aggFilters);
-
-        $sql = 'SELECT UPPER(COALESCE(disposition, \'\')) AS disposition, COUNT(*) AS c'
-            .' FROM cdr'.$whereSql
-            .' GROUP BY UPPER(COALESCE(disposition, \'\'))';
-
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-
+        $classifier = new CdrDirectionClassifier;
         $out = [
             'available' => true,
             'timezone' => $timezone,
-            'answered' => 0,
-            'no_answer' => 0,
-            'busy' => 0,
-            'failed' => 0,
-            'other' => 0,
+            'inbound' => 0,
+            'internal' => 0,
+            'outbound' => 0,
+            'total' => 0,
         ];
 
-        foreach ($rows as $row) {
-            $count = (int) ($row['c'] ?? 0);
-            $disp = (string) ($row['disposition'] ?? '');
-            if ($disp === 'ANSWERED') {
-                $out['answered'] += $count;
-            } elseif ($disp === 'NO ANSWER') {
-                $out['no_answer'] += $count;
-            } elseif ($disp === 'BUSY') {
-                $out['busy'] += $count;
-            } elseif ($disp === 'FAILED' || $disp === 'CONGESTION') {
-                $out['failed'] += $count;
-            } else {
-                $out['other'] += $count;
-            }
+        foreach ($this->homeOriginRows($aggFilters) as $row) {
+            $bucket = $classifier->direction($row['channel'] ?? '', $row['dstchannel'] ?? '');
+            $out[$bucket]++;
+            $out['total']++;
         }
 
         return $out;
@@ -302,14 +350,7 @@ class CdrIndexService
             'from' => SiteTimezone::todayStartUtc(),
         ]);
 
-        $pdo = $this->openReadOnly();
-        [$whereSql, $params] = $this->buildWhere($aggFilters);
-
-        $sql = 'SELECT dst FROM cdr'.$whereSql;
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $rows = $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
-
+        $direction = new CdrDirectionClassifier;
         $classifier = new CdrDestClassifier;
         $out = [
             'available' => true,
@@ -323,8 +364,11 @@ class CdrIndexService
             'total' => 0,
         ];
 
-        foreach ($rows as $dst) {
-            $bucket = $classifier->classify((string) $dst);
+        foreach ($this->homeOriginRows($aggFilters) as $row) {
+            if ($direction->direction($row['channel'] ?? '', $row['dstchannel'] ?? '') !== 'outbound') {
+                continue;
+            }
+            $bucket = $classifier->classify((string) ($row['dst'] ?? ''));
             if (! isset($out[$bucket])) {
                 $bucket = 'domestic';
             }
@@ -335,6 +379,145 @@ class CdrIndexService
         }
 
         return $out;
+    }
+
+    /**
+     * Home origin rows: skip Local fan-out; keep cluster / day filters.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return list<array<string, mixed>>
+     */
+    private function homeOriginRows(array $filters): array
+    {
+        $pdo = $this->openReadOnly();
+        [$whereSql, $params] = $this->buildWhere($filters);
+        $sql = 'SELECT calldate, dst, channel, dstchannel, disposition, uniqueid, linkedid FROM cdr'.$whereSql
+            .' ORDER BY calldate ASC, rowid ASC';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $direction = new CdrDirectionClassifier;
+        $origin = [];
+        foreach ($rows as $row) {
+            if ($direction->isHomeOriginChannel($row['channel'] ?? '')) {
+                $origin[] = $row;
+            }
+        }
+
+        return $this->collapseHomeLogicalCalls($origin, $direction);
+    }
+
+    /**
+     * One Home count per linkedid + direction. ANSWERED wins over unanswered queue attempts.
+     * Inbound and outbound legs that share a linkedid stay two logical calls.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function collapseHomeLogicalCalls(array $rows, CdrDirectionClassifier $direction): array
+    {
+        $groups = [];
+        $anon = 0;
+        foreach ($rows as $row) {
+            $lid = trim((string) ($row['linkedid'] ?? ''));
+            if ($lid === '') {
+                $lid = trim((string) ($row['uniqueid'] ?? ''));
+            }
+            if ($lid === '') {
+                $lid = 'anon-'.$anon;
+                $anon++;
+            }
+            $bucket = $direction->direction($row['channel'] ?? '', $row['dstchannel'] ?? '');
+            $groups[$lid.'|'.$bucket][] = $row;
+        }
+
+        $out = [];
+        foreach ($groups as $group) {
+            $out[] = $this->pickHomeLogicalRow($group);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $group
+     * @return array<string, mixed>
+     */
+    private function pickHomeLogicalRow(array $group): array
+    {
+        $best = $group[0];
+        $bestRank = $this->dispositionRank((string) ($best['disposition'] ?? ''));
+        $earliest = (string) ($best['calldate'] ?? '');
+        foreach ($group as $i => $row) {
+            if ($i === 0) {
+                continue;
+            }
+            $rank = $this->dispositionRank((string) ($row['disposition'] ?? ''));
+            if ($rank > $bestRank) {
+                $best = $row;
+                $bestRank = $rank;
+            }
+            $when = (string) ($row['calldate'] ?? '');
+            if ($when !== '' && ($earliest === '' || $when < $earliest)) {
+                $earliest = $when;
+            }
+        }
+        $best['calldate'] = $earliest !== '' ? $earliest : ($best['calldate'] ?? '');
+
+        return $best;
+    }
+
+    private function dispositionRank(string $disposition): int
+    {
+        $disp = strtoupper(trim($disposition));
+        if ($disp === 'ANSWERED') {
+            return 5;
+        }
+        if ($disp === 'BUSY') {
+            return 4;
+        }
+        if ($disp === 'NO ANSWER') {
+            return 3;
+        }
+        if ($disp === 'FAILED' || $disp === 'CONGESTION') {
+            return 2;
+        }
+
+        return 1;
+    }
+
+    /**
+     * @return array{answered: int, no_answer: int, busy: int, failed: int, other: int}
+     */
+    private function emptyDispositionCounts(): array
+    {
+        return [
+            'answered' => 0,
+            'no_answer' => 0,
+            'busy' => 0,
+            'failed' => 0,
+            'other' => 0,
+        ];
+    }
+
+    /**
+     * @param  array{answered: int, no_answer: int, busy: int, failed: int, other: int}  $out
+     */
+    private function bumpDisposition(array &$out, string $disposition): void
+    {
+        $disp = strtoupper(trim($disposition));
+        if ($disp === 'ANSWERED') {
+            $out['answered']++;
+        } elseif ($disp === 'NO ANSWER') {
+            $out['no_answer']++;
+        } elseif ($disp === 'BUSY') {
+            $out['busy']++;
+        } elseif ($disp === 'FAILED' || $disp === 'CONGESTION') {
+            $out['failed']++;
+        } else {
+            $out['other']++;
+        }
     }
 
     /**
