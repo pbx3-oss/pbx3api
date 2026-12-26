@@ -47,6 +47,10 @@ final class CdrDestClassifier
         if (preg_match('/^[a-z][a-z0-9]{4,7}$/i', $dst) === 1) {
             return true;
         }
+        // PBX3 shortuids are 6 chars and may start with a digit.
+        if (preg_match('/^(?=.*[a-z])[0-9bcdfghjkmnpqrstvwxyz]{6}$/i', $dst) === 1) {
+            return true;
+        }
 
         return false;
     }

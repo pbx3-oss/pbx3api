@@ -21,6 +21,8 @@ test('CdrDestClassifier buckets internal high-cost international domestic', func
     $c = new CdrDestClassifier;
 
     expect($c->classify('1001'))->toBe('internal')
+        ->and($c->classify('fkdd5d'))->toBe('internal')
+        ->and($c->classify('9kdd5d'))->toBe('internal')
         ->and($c->classify('09001234567'))->toBe('high_cost')
         ->and($c->classify('+449001234567'))->toBe('high_cost')
         ->and($c->classify('0012685551212'))->toBe('international')
