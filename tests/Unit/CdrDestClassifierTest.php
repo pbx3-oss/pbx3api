@@ -6,6 +6,7 @@ use App\Services\Cdr\CdrDestClassifier;
 use App\Services\Cdr\CdrFixtureService;
 use App\Services\Cdr\CdrIndexService;
 use App\Services\Cdr\CountryCallingCodes;
+use Tests\TestCase;
 
 test('CountryCallingCodes longest-match prefers NANP overlay over 1', function () {
     expect(CountryCallingCodes::match('12685551212'))->toBe('1268')
@@ -38,28 +39,31 @@ test('CdrIndexService destWhereToday aggregates dest classes', function () {
         duration INTEGER, billsec INTEGER, disposition TEXT, amaflags INTEGER,
         accountcode TEXT, uniqueid TEXT, userfield TEXT, linkedid TEXT
     )');
-    $ins = $pdo->prepare('INSERT INTO cdr (calldate, src, dst, disposition, accountcode, uniqueid)
-        VALUES (?, ?, ?, ?, ?, ?)');
+    $ins = $pdo->prepare('INSERT INTO cdr (calldate, src, dst, channel, dstchannel, disposition, accountcode, uniqueid)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     $today = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
-    $ins->execute([$today, '1001', '1002', 'ANSWERED', 't1', 'a']);
-    $ins->execute([$today, '1001', '09001234567', 'ANSWERED', 't1', 'b']);
-    $ins->execute([$today, '1001', '0012685551212', 'ANSWERED', 't1', 'c']);
-    $ins->execute([$today, '1001', '01924910444', 'ANSWERED', 't1', 'd']);
+    $local = 'PJSIP/k16798-0001';
+    $trunk = 'PJSIP/aelpbx3t-0002';
+    $ins->execute([$today, '1001', '1002', $local, 'PJSIP/g14gsg-0003', 'ANSWERED', 't1', 'a']);
+    $ins->execute([$today, '1001', '09001234567', $local, $trunk, 'ANSWERED', 't1', 'b']);
+    $ins->execute([$today, '1001', '0012685551212', $local, $trunk, 'ANSWERED', 't1', 'c']);
+    $ins->execute([$today, '1001', '01924910444', $local, $trunk, 'ANSWERED', 't1', 'd']);
 
     config([
         'pbx3_cdr.sqlite_path' => $path,
         'pbx3_cdr.site_timezone' => 'UTC',
         'pbx3_cdr.home_country_code' => '44',
+        'pbx3_cdr.trunk_peers' => ['aelpbx3t'],
         'pbx3_ops.velocity_prefixes' => CdrFixtureService::LAB_PREMIUM_PREFIX,
     ]);
 
     $agg = (new CdrIndexService)->destWhereToday();
     expect($agg['available'])->toBeTrue()
-        ->and($agg['internal'])->toBe(1)
+        ->and($agg['internal'])->toBe(0)
         ->and($agg['high_cost'])->toBe(1)
         ->and($agg['international'])->toBe(1)
         ->and($agg['domestic'])->toBe(1)
-        ->and($agg['total'])->toBe(4);
+        ->and($agg['total'])->toBe(3);
 
     @unlink($path);
 });
