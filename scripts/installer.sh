@@ -257,6 +257,18 @@ bootstrap_laravel_app() {
         echo "www-data cannot write ${REPO_ROOT}/storage/logs/laravel.log — SPA login will 500" >&2
         exit 1
     }
+
+    # SPA Instance Globals Save writes /opt/pbx3/var/log-retention.json as www-data.
+    if [ -x /opt/pbx3/scripts/ensure-log-retention-override.sh ]; then
+        /opt/pbx3/scripts/ensure-log-retention-override.sh
+    else
+        mkdir -p /opt/pbx3/var
+        if [ ! -f /opt/pbx3/var/log-retention.json ]; then
+            printf '%s\n' '{}' > /opt/pbx3/var/log-retention.json
+        fi
+        chown www-data:www-data /opt/pbx3/var/log-retention.json
+        chmod 664 /opt/pbx3/var/log-retention.json
+    fi
 }
 
 validate_install_health() {
@@ -299,6 +311,19 @@ validate_install_health() {
     run_as_www_data test -w "${log_file}" || {
         echo "Health check failed: www-data cannot write ${log_file}" >&2
         echo "SPA login Log::info will 500. Fix: chown www-data:www-data ${log_file}" >&2
+        exit 1
+    }
+
+    retention_override="/opt/pbx3/var/log-retention.json"
+    if [ -f "${app_root}/.env" ]; then
+        _ret_from_env=$(grep -E '^[[:space:]]*PBX3_LOG_RETENTION_OVERRIDE=' "${app_root}/.env" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '[:space:]' | tr -d '"' | tr -d "'")
+        if [ -n "${_ret_from_env}" ]; then
+            retention_override="${_ret_from_env}"
+        fi
+    fi
+    run_as_www_data test -w "${retention_override}" || {
+        echo "Health check failed: www-data cannot write ${retention_override}" >&2
+        echo "Instance Globals Save will fail on log retention. Fix: sudo /opt/pbx3/scripts/ensure-log-retention-override.sh" >&2
         exit 1
     }
 
