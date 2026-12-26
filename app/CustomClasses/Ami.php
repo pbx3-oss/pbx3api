@@ -232,6 +232,10 @@ class Ami
                 ."Username: {$username}\r\n"
                 ."Secret: {$password}\r\n$events\r\n", 
                 'Message: Authentication', false);
+            // Terminator stops at the Message line and leaves the packet's
+            // trailing blank line on the socket. The next UntilBlankLine read
+            // would otherwise treat that leftover as an empty CoreStatus reply.
+            $this->_drainUntilBlankLine();
         }
 
         if (strpos($response, "Message: Authentication accepted") != false) {
@@ -329,7 +333,14 @@ class Ami
             Response::make(['message' => "Asterisk won't accept our commands"], 503)->send();
         }
         $response = '';
+        $started = false;
         while (($line = fgets($this->_socket)) !== false) {
+            // Drop leftover blank lines from a previous packet so this read
+            // does not terminate before the AMI response arrives.
+            if (! $started && trim($line) === '') {
+                continue;
+            }
+            $started = true;
             $response .= $line;
             if (trim($line) === '') {
                 break;
@@ -339,6 +350,18 @@ class Ami
             Response::make(['message' => "Asterisk manager did not respond"], 503)->send();
         }
         return $response;
+    }
+
+    /**
+     * Consume remaining lines of the current AMI packet through its blank line.
+     */
+    private function _drainUntilBlankLine(): void
+    {
+        while (($line = fgets($this->_socket)) !== false) {
+            if (trim($line) === '') {
+                break;
+            }
+        }
     }
 
     /**
