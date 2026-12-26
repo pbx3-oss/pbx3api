@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\Log;
  */
 class HomePulseService
 {
-    public const TTL_LIVE = 45;
+    /** Current-calls / AMI live block. Keep shorter than the SPA live poll. */
+    public const TTL_LIVE = 4;
 
     public const TTL_SYSTEM = 45;
 
