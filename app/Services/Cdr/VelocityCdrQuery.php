@@ -33,6 +33,7 @@ final class VelocityCdrQuery
     public function candidates(?int $windowMinutes = null, ?array $prefixes = null): array
     {
         $windowMinutes = max(1, $windowMinutes ?? (int) config('pbx3_ops.velocity_window_minutes', 5));
+        $includeDefaults = $prefixes === null;
         $prefixes = $this->normalizePrefixes($prefixes ?? $this->configPrefixes());
         $path = $this->index->path();
         $from = date('Y-m-d H:i:s', time() - ($windowMinutes * 60));
@@ -53,21 +54,28 @@ final class VelocityCdrQuery
         }
 
         $pdo = $this->openReadOnly($path);
-        [$whereSql, $params] = $this->buildWhere($from, $prefixes);
+        $countryRules = new VelocityCountryRules;
+        if ($countryRules->load()) {
+            $raw = $this->countryRows($pdo, $from, $prefixes, $countryRules, $includeDefaults);
+        } else {
+            [$whereSql, $params] = $this->buildWhere($from, $prefixes);
 
-        $sql = 'SELECT calldate, clid, src, dst, dcontext, channel, dstchannel,'
-            .' lastapp, duration, billsec, disposition, accountcode, uniqueid, linkedid'
-            .' FROM cdr'.$whereSql
-            .' ORDER BY calldate ASC, rowid ASC';
+            $sql = 'SELECT calldate, clid, src, dst, dcontext, channel, dstchannel,'
+                .' lastapp, duration, billsec, disposition, accountcode, uniqueid, linkedid'
+                .' FROM cdr'.$whereSql
+                .' ORDER BY calldate ASC, rowid ASC';
 
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $raw = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($params);
+            $raw = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        }
 
         $rows = [];
         $bySrc = [];
         foreach ($raw as $row) {
-            if ($this->isInternalDst((string) ($row['dst'] ?? ''))) {
+            if (array_key_exists('_country_match', $row)) {
+                unset($row['_country_match']);
+            } elseif ($this->isInternalDst((string) ($row['dst'] ?? ''))) {
                 continue;
             }
             $rows[] = $row;
@@ -88,6 +96,96 @@ final class VelocityCdrQuery
             'rows' => $rows,
             'by_src' => $bySrc,
         ];
+    }
+
+    private function countryRows(PDO $pdo, string $from, array $prefixes, VelocityCountryRules $rules, bool $includeDefaults): array
+    {
+        $columns = $pdo->query("SELECT name FROM pragma_table_info('cdr')")->fetchAll(PDO::FETCH_COLUMN);
+        $extra = '';
+        foreach (['dst_normalized', 'dst_normalized_alt', 'dst_tenant'] as $column) {
+            if (in_array($column, $columns, true)) {
+                $extra .= ', '.$column;
+            }
+        }
+        $stmt = $pdo->prepare(
+            'SELECT calldate, clid, src, dst, dcontext, channel, dstchannel,'
+            .' lastapp, duration, billsec, disposition, accountcode, uniqueid, linkedid'.$extra
+            .' FROM cdr WHERE calldate >= :from ORDER BY calldate ASC, rowid ASC'
+        );
+        $stmt->execute(['from' => $from]);
+
+        $out = [];
+        $cache = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $dst = (string) ($row['dst'] ?? '');
+            $tenant = $rules->tenant($row);
+            if ($tenant === null) {
+                if (trim($dst) === '') {
+                    continue;
+                }
+                foreach ($prefixes as $prefix) {
+                    $prefix = (string) $prefix;
+                    if (strncasecmp($dst, $prefix, strlen($prefix)) === 0) {
+                        $out[] = $row;
+                        break;
+                    }
+                }
+
+                continue;
+            }
+
+            $key = (string) $tenant->shortuid;
+            if (! isset($cache[$key])) {
+                $cache[$key] = $rules->rules($tenant, $prefixes, $includeDefaults);
+            }
+            $rule = $cache[$key];
+            $allowed = \App\Http\Controllers\AllowedNumbersController::list($tenant);
+            $normalized = trim((string) ($row['dst_normalized'] ?? ''));
+            $alternate = trim((string) ($row['dst_normalized_alt'] ?? ''));
+            $recorded = trim((string) ($row['dst_tenant'] ?? '')) !== '';
+
+            if ($normalized !== '' || $alternate !== '') {
+                $normalizedRisk = ! in_array($normalized, $allowed, true)
+                    && VelocityCountryRules::matches($normalized, $rule['normalized']);
+                $alternateRisk = ! in_array($alternate, $allowed, true)
+                    && VelocityCountryRules::matches($alternate, $rule['normalized']);
+                if ($normalizedRisk || $alternateRisk) {
+                    $row['_country_match'] = true;
+                    $out[] = $row;
+                }
+
+                continue;
+            }
+
+            // CAGI recorded this outbound call as an emergency, service or intersite call,
+            // or could not derive a normalized destination.
+            if ($recorded) {
+                if (! $this->isInternalDst($dst) && VelocityCountryRules::matches($dst, $rule['literal'])) {
+                    $row['_country_match'] = true;
+                    $out[] = $row;
+                }
+
+                continue;
+            }
+
+            // Older CDRs and calls recorded before the CDR migration.
+            if ($this->isInternalDst($dst)) {
+                continue;
+            }
+            $derived = $rules->fallback($tenant, trim($dst));
+            if ($derived !== null && in_array($derived, $allowed, true)) {
+                continue;
+            }
+            $matched = $derived !== null
+                ? VelocityCountryRules::matches($derived, $rule['normalized'])
+                : VelocityCountryRules::matches($dst, $rule['literal']);
+            if ($matched) {
+                $row['_country_match'] = true;
+                $out[] = $row;
+            }
+        }
+
+        return $out;
     }
 
     /**

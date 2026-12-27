@@ -206,7 +206,7 @@ final class Pbx3ServingCountry
     {
         $map = [
             'globals' => ['serving_country_state', 'serving_country', 'serving_country_config'],
-            'cluster' => ['serving_country', 'serving_country_config', 'serving_country_prefixes'],
+            'cluster' => ['serving_country', 'serving_country_config', 'serving_country_prefixes', 'allowed_numbers'],
         ];
         foreach ($map as $table => $cols) {
             $have = self::columns($db, $table);

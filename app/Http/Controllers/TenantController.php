@@ -365,8 +365,37 @@ class TenantController extends Controller
             }
         }
 
+        $allowedChanged = false;
+        if ($request->exists('allowed_numbers')) {
+            $user = $request->user();
+            if ($user === null || ! $user->tokenCan('admin')) {
+                return response()->json(['message' => 'Only an administrator can change allowed numbers.'], 403);
+            }
+            if (trim($storedCountry) === '' || ! array_key_exists('allowed_numbers', $tenant->getAttributes())) {
+                return response()->json([
+                    'message' => 'Allowed numbers require a tenant with a serving country and an upgraded instance database.',
+                ], 409);
+            }
+            try {
+                $allowedNumbers = implode(' ', AllowedNumbersController::parse(
+                    (object) $tenant->getAttributes(),
+                    $request->input('allowed_numbers')
+                ));
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['allowed_numbers' => [$e->getMessage()]],
+                ], 422);
+            }
+            $allowedBefore = (string) ($tenant->getAttribute('allowed_numbers') ?? '');
+            $allowedChanged = $allowedBefore !== $allowedNumbers;
+        }
+
 // Move post variables to the model  
 		move_request_to_model($request,$tenant,$this->updateableColumns);
+        if ($allowedChanged) {
+            $tenant->setAttribute('allowed_numbers', $allowedNumbers);
+        }
         if ($emergencyChanged) {
             $tenant->emergency = \App\Support\EmergencyNumbers::normalize($request->input('emergency'));
         } elseif ($storedCountry !== '' && $request->exists('emergency')) {
@@ -389,6 +418,14 @@ class TenantController extends Controller
     		if ($tenant->isDirty()) {
     			$tenant->save();
     			set_commit_dirty();
+                if ($allowedChanged) {
+                    Log::info('Tenant allowed numbers changed', [
+                        'tenant' => (string) $tenant->shortuid,
+                        'actor' => (string) ($request->user()->email ?? $request->user()->id),
+                        'before' => $allowedBefore,
+                        'after' => $allowedNumbers,
+                    ]);
+                }
                 if ($tenant->wasChanged()) {
                     pbx3_update_fqdn_inline_optional();
                 }

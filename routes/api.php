@@ -107,6 +107,8 @@ Route::middleware(['fleet.token'])->prefix('fleet')->group(function () {
     Route::get('egress-qualify', [FleetMobilityController::class, 'egressQualify']);
     Route::post('tenants', [FleetMobilityController::class, 'storeTenant']);
     Route::get('tenants/{tenant}/serving-country', [FleetMobilityController::class, 'tenantServingCountry']);
+    Route::get('tenants/{tenant}/allowed-numbers', [\App\Http\Controllers\AllowedNumbersController::class, 'show']);
+    Route::put('tenants/{tenant}/allowed-numbers', [\App\Http\Controllers\AllowedNumbersController::class, 'update']);
     Route::get('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'show']);
     Route::post('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'store']);
     Route::post('tenants/{tenant}/export', [FleetMobilityController::class, 'export']);
@@ -493,6 +495,8 @@ Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
  */
     Route::get('tenants', [TenantController::class, 'index']);
     Route::get('tenants/export/pdf', [TenantController::class, 'exportPdf']);
+    Route::get('tenants/{tenant}/allowed-numbers', [\App\Http\Controllers\AllowedNumbersController::class, 'show']);
+    Route::put('tenants/{tenant}/allowed-numbers', [\App\Http\Controllers\AllowedNumbersController::class, 'update']);
     Route::get('tenants/{tenant}/wipe-preflight', [TenantController::class, 'wipePreflight']);
     Route::get('tenants/{tenant}/moh', [TenantController::class, 'listMoh']);
     Route::post('tenants/{tenant}/moh', [TenantController::class, 'uploadMoh']);
