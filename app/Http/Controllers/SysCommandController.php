@@ -49,9 +49,29 @@ class SysCommandController extends Controller
         try {
             $row = DB::table('globals')->first(['mycommit']);
             $dirty = isset($row->mycommit) && strtoupper((string) $row->mycommit) === 'YES';
-            return response()->json(['dirty' => $dirty], 200);
+            $warnings = $this->cosWarnings();
+            $payload = ['dirty' => $dirty];
+            if ($warnings !== []) {
+                $payload['cos_warnings'] = $warnings;
+            }
+            return response()->json($payload, 200);
         } catch (\Throwable $e) {
             return response()->json(['dirty' => false], 200);
+        }
+    }
+
+    private function cosWarnings(): array
+    {
+        try {
+            $warnings = app(\App\Services\CosTrunkWarnings::class)->all();
+            $user = request()->user();
+            if ($warnings !== [] && $user !== null && method_exists($user, 'isAdminAbility') && ! $user->isAdminAbility()) {
+                return ['One or more outbound trunks do not convert numbers to +E.164. When Class of Service is enabled, calls that cannot be checked are denied. Contact the instance administrator for details.'];
+            }
+            return $warnings;
+        } catch (\Throwable $e) {
+            Log::warning('Could not check CoS commit warnings', ['error' => $e->getMessage()]);
+            return [];
         }
     }
 
@@ -61,6 +81,10 @@ class SysCommandController extends Controller
      * Snapshot failure is logged but does not fail the commit (config is already applied).
      */
     public function commit () {
+        $cosWarnings = $this->cosWarnings();
+        foreach ($cosWarnings as $warning) {
+            Log::warning($warning);
+        }
         $genAst = env('PBX3_GENAST_SCRIPT', '/opt/pbx3/scripts/genAst.sh');
         $asterisk = env('PBX3_ASTERISK_EXEC', '/usr/sbin/asterisk');
         try {
@@ -85,6 +109,9 @@ class SysCommandController extends Controller
         }
 
         $payload = ['message' => 'Commit completed'];
+        if ($cosWarnings !== []) {
+            $payload['cos_warnings'] = $cosWarnings;
+        }
         try {
             $snapshotName = create_new_snapshot();
             $pruned = app(SnapshotRetention::class)->pruneExcess();

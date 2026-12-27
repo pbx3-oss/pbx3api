@@ -57,6 +57,7 @@ class Trunk extends Model
         'technology',
         'transform',
         'inbound_transform',
+        'cos_map',
         'transport',
         'trunkname',
         'username',
