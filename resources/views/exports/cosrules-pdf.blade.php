@@ -22,7 +22,7 @@
                 <th>Key</th>
                 <th>Tenant</th>
                 <th>Active</th>
-                <th>Dialplan</th>
+                <th>Prefixes</th>
                 <th>Default open</th>
                 <th>Override open</th>
                 <th>Default closed</th>

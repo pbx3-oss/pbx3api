@@ -33,6 +33,35 @@ class ClassOfServiceController extends Controller
         return array_keys($this->updateableColumns);
     }
 
+    /** Tokens: INTL or + followed by 1–15 digits. */
+    private function dialplanTokenError(?string $dialplan): ?string
+    {
+        $raw = trim((string) $dialplan);
+        if ($raw === '') {
+            return 'Prefixes are required.';
+        }
+        foreach (preg_split('/\s+/', $raw) ?: [] as $tok) {
+            if ($tok === '') {
+                continue;
+            }
+            if ($tok === 'INTL') {
+                continue;
+            }
+            if (preg_match('/^\+[0-9]{1,15}$/', $tok) === 1) {
+                continue;
+            }
+
+            return 'Each destination must be INTL or a +E.164 prefix (for example +4470 +1264).';
+        }
+
+        return null;
+    }
+
+    private function normalizeDialplan(?string $dialplan): string
+    {
+        return trim(preg_replace('/\s+/', ' ', (string) $dialplan) ?? '');
+    }
+
     public function index(ClassOfService $classofservice)
     {
         return $this->applyClusterScope(ClassOfService::query())->orderBy('cname', 'asc')->orderBy('pkey', 'asc')->get();
@@ -76,6 +105,10 @@ class ClassOfServiceController extends Controller
             if ($pkey !== null && $pkey !== '' && ClassOfService::where('pkey', $pkey)->where('cluster', $clusterShortuid)->exists()) {
                 $validator->errors()->add('pkey', 'That CoS key is already in use in this tenant.');
             }
+            $tokErr = $this->dialplanTokenError($request->input('dialplan'));
+            if ($tokErr !== null) {
+                $validator->errors()->add('dialplan', $tokErr);
+            }
         });
 
         if ($validator->fails()) {
@@ -83,6 +116,7 @@ class ClassOfServiceController extends Controller
         }
 
         move_request_to_model($request, $classofservice, $this->updateableColumns);
+        $classofservice->dialplan = $this->normalizeDialplan($request->input('dialplan'));
         $classofservice->cluster = $clusterShortuid;
         $classofservice->id = generate_ksuid();
         $classofservice->shortuid = generate_shortuid();
@@ -118,6 +152,12 @@ class ClassOfServiceController extends Controller
                     }
                 }
             }
+            if ($request->has('dialplan')) {
+                $tokErr = $this->dialplanTokenError($request->input('dialplan'));
+                if ($tokErr !== null) {
+                    $validator->errors()->add('dialplan', $tokErr);
+                }
+            }
         });
 
         if ($validator->fails()) {
@@ -125,6 +165,9 @@ class ClassOfServiceController extends Controller
         }
 
         move_request_to_model($request, $classofservice, $this->updateableColumns);
+        if ($request->has('dialplan')) {
+            $classofservice->dialplan = $this->normalizeDialplan($request->input('dialplan'));
+        }
         $clusterShortuid = cluster_identifier_to_shortuid($request->input('cluster'));
         if ($clusterShortuid !== null) {
             $this->assertClusterAllowed($clusterShortuid);

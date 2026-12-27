@@ -1,6 +1,7 @@
-# US CoS high-risk — Asterisk deny patterns (space-separated).
-# Rule: HR_OFFSHORE (offshore + UK personal when dialled from US).
-# Aligned with VELOCITY_PREFIX_SEEDS.md / prefixes-us-starter.txt. See HIGH_RISK_DIAL_BLOCK_POSTURE.md.
+# US CoS high-risk — +E.164 deny prefixes (space-separated).
+# Rule: HR_OFFSHORE (offshore / IRSF + UK 070 when serving US).
+# Same destination set as velocity starter. See HIGH_RISK_DIAL_BLOCK_POSTURE.md
+# and COS_E164_CAGI_REQUIREMENTS.md.
 
-# OFFSHORE — same destinations as UK pack, US dial forms (1NPA / 011 / +)
-_1264. _1268. _1246. _1284. _1767. _1473. _1664. _1649. _1876. _+1264. _+1268. _+1246. _+1284. _+1767. _+1473. _+1664. _+1649. _+1876. _011247. _011252. _011232. _011257. _011261. _011265. _011960. _011211. _011225. _011213. _01153. _011870. _011871. _011878. _011881. _011882. _011883. _0113708. _0114470. _+247. _+252. _+232. _+257. _+261. _+265. _+960. _+211. _+225. _+213. _+53. _+870. _+871. _+878. _+881. _+882. _+883. _+3708. _+4470. _070.
+# OFFSHORE — worldwide + list, plus UK personal 070
++1264 +1268 +1246 +1284 +1767 +1473 +1664 +1649 +1876 +247 +252 +232 +257 +261 +265 +960 +211 +225 +213 +2135 +2136 +2137 +21396 +53 +3708 +870 +871 +878 +881 +882 +883 +4470
