@@ -9,6 +9,8 @@ class RouteProfileLine extends Model
 {
     protected $table = 'route_profile_line';
 
+    public bool $preserveDestination = false;
+
     protected $primaryKey = 'id';
 
     protected $keyType = 'string';

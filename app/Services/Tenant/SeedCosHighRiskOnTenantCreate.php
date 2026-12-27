@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Log;
  *   HR_* → Tenant-wide ON (oride*) + attached to tenant default profile.
  *
  * Prefixes: config/cos/highrisk-{uk|us}-starter.dialplan (+E.164 / INTL)
- * Enable create-path: PBX3_COS_HIGHRISK_SEED=true + PBX3_COS_HIGHRISK_LOCALE=uk|us
+ * Enable create-path: PBX3_COS_HIGHRISK_SEED=true. Derived from the tenant country;
+ * legacy tenants without a serving country use PBX3_COS_HIGHRISK_LOCALE=uk|us.
  */
 final class SeedCosHighRiskOnTenantCreate
 {
@@ -36,6 +37,10 @@ final class SeedCosHighRiskOnTenantCreate
             return [];
         }
 
+        $tenantCountry = strtoupper(trim((string) ($tenant->getAttribute('serving_country') ?? '')));
+        if ($locale === null && $tenantCountry !== '') {
+            $locale = $tenantCountry === 'GB' ? 'uk' : 'us';
+        }
         $locale = strtolower(trim($locale ?? (string) config('pbx3_ops.cos_highrisk_locale', 'uk')));
         if (! in_array($locale, ['uk', 'us'], true)) {
             $locale = 'uk';
@@ -61,7 +66,9 @@ final class SeedCosHighRiskOnTenantCreate
 
         if (($sections['OFFSHORE'] ?? '') !== '') {
             $cname = $locale === 'us'
-                ? 'High risk — offshore / IRSF (+ UK 070 from US)'
+                ? ($tenantCountry !== ''
+                    ? 'High risk — offshore / IRSF (+ UK 070)'
+                    : 'High risk — offshore / IRSF (+ UK 070 from US)')
                 : 'High risk — offshore / IRSF';
             $row = $this->upsertRule(
                 $clusterKey,

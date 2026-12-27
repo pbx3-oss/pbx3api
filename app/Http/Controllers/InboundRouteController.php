@@ -289,6 +289,7 @@ class InboundRouteController extends Controller
                 if ($id === null || $id === '') {
                     return Response::json(['Error' => 'InboundRoute id is missing'], 409);
                 }
+                \App\Services\Tenant\ForwardingDestination::model($inboundroute);
                 $dirty = $inboundroute->getDirty();
                 InboundRoute::where('id', $id)->update($dirty);
                 $inboundroute->syncOriginal();

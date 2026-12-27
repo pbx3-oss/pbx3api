@@ -1139,6 +1139,7 @@ class ExtensionController extends Controller
                             $extension->dvrvmail = $newPkey;
                         }
                     }
+                    \App\Services\Tenant\ForwardingDestination::model($extension);
                     if ($extension->isDirty()) {
                         Extension::where('id', $id)->update($extension->getDirty());
                         $extension->syncOriginal();
@@ -1458,10 +1459,12 @@ class ExtensionController extends Controller
     public function updateruntime (Request $request, Extension $extension) {
 
         $this->assertModelClusterAllowed($extension);
+        $countryForwarding = \App\Services\Tenant\ForwardingDestination::tenant($extension->cluster) !== null;
+        $forwardRule = $countryForwarding ? 'regex:/^\+?[0-9 ()\-.]+$/D' : 'regex:/^\+?\d+$/';
         // nullable must be in the same rule list as regex (bare ['nullable'] entries were ignored).
         $validator = Validator::make($request->all(), [
-            'cfim' => ['nullable', 'regex:/^\+?\d+$/'],
-            'cfbs' => ['nullable', 'regex:/^\+?\d+$/'],
+            'cfim' => ['nullable', $forwardRule],
+            'cfbs' => ['nullable', $forwardRule],
             'ringdelay' => ['nullable', 'integer', 'min:0'],
         ]);
 
@@ -1475,12 +1478,18 @@ class ExtensionController extends Controller
         $key = $this->runtimeAstdbKey($extension);
         $legacyPkey = (string) ($extension->pkey ?? '');
 
-        if ($request->exists('cfim')) {
-            $this->runtimeAstdbSet($amiHandle, 'cfim', $key, $request->input('cfim'));
-        }
+        foreach (['cfim', 'cfbs'] as $family) {
+            if ($request->exists($family)) {
+                $value = \App\Services\Tenant\ForwardingDestination::runtime(
+                    $amiHandle, $family, $key, $legacyPkey, $extension->cluster, $request->input($family)
+                );
+                if ($countryForwarding && is_string($value) && $value !== '' && ! preg_match('/^\+?[0-9]+$/D', $value)) {
+                    $amiHandle->logout();
 
-        if ($request->exists('cfbs')) {
-            $this->runtimeAstdbSet($amiHandle, 'cfbs', $key, $request->input('cfbs'));
+                    return response()->json([$family => ['Enter a valid telephone number or extension.']], 422);
+                }
+                $this->runtimeAstdbSet($amiHandle, $family, $key, $value);
+            }
         }
 
         if ($request->exists('ringdelay')) {

@@ -154,12 +154,60 @@ class TenantController extends Controller
            return Response::json(['Error' => 'Key already exists'],409); 
         }
 
+        $countryState = app(\App\Services\Tenant\ServingCountry::class)->state();
+        if ($countryState['state'] === 'pending') {
+            return response()->json([
+                'message' => 'Choose the instance serving country before creating a tenant.',
+                'errors' => ['serving_country' => ['Choose the instance serving country before creating a tenant.']],
+            ], 422);
+        }
+        $country = $countryState['config'];
+        if ($country !== null) {
+            $requestedCountry = $request->input('serving_country');
+            if ($requestedCountry !== null && $requestedCountry !== '') {
+                try {
+                    $requestedCountry = \Pbx3ServingCountry::normalizeCode($requestedCountry);
+                } catch (\InvalidArgumentException $e) {
+                    return response()->json(['message' => $e->getMessage()], 422);
+                }
+                if ($requestedCountry !== $country['country']) {
+                    $message = 'New tenants must use the instance serving country ('.$country['country'].').';
+
+                    return response()->json(['message' => $message, 'errors' => ['serving_country' => [$message]]], 422);
+                }
+            }
+            if ($request->filled('countrycode') && (string) (int) $request->input('countrycode') !== (string) $country['dial_code']) {
+                $message = 'Country code must match the instance serving country (+'.$country['dial_code'].').';
+
+                return response()->json(['message' => $message, 'errors' => ['countrycode' => [$message]]], 422);
+            }
+        } elseif ($request->filled('serving_country')) {
+            return response()->json(['message' => 'This instance has no serving country selected.'], 422);
+        }
+        if ($country !== null && $request->exists('emergency')) {
+            $emergencyError = \App\Support\EmergencyNumbers::error($request->input('emergency'));
+            if ($emergencyError !== null) {
+                return response()->json(['message' => $emergencyError, 'errors' => ['emergency' => [$emergencyError]]], 422);
+            }
+        }
+
     	$tenant = new Tenant;
 		$tenant->id = generate_ksuid();
 		$tenant->shortuid = generate_shortuid();
 
 // Move post variables to the model 
     	move_request_to_model($request, $tenant, $createRules);
+        if ($country !== null) {
+            $tenant->countrycode = (int) $country['dial_code'];
+            $tenant->serving_country = $country['country'];
+            $tenant->serving_country_config = json_encode($country, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $tenant->serving_country_prefixes = \Pbx3ServingCountry::prefixes($country);
+            if (! $request->exists('emergency')) {
+                $tenant->emergency = $country['emergency'];
+            } else {
+                $tenant->emergency = \App\Support\EmergencyNumbers::normalize($request->input('emergency'));
+            }
+        }
         if ($request->has('callrecord_1')) {
             $tenant->callrecord_1 = Tenant::normalizeCallrecord1($request->input('callrecord_1'));
         }
@@ -278,7 +326,7 @@ class TenantController extends Controller
                     if ($dp === '') {
                         continue;
                     }
-                    $err = ExtLenPolicy::dialplanError($dp, $newLen);
+                    $err = \App\Support\EmergencyNumbers::dialplanError($dp, $newLen, $tenant->shortuid);
                     if ($err !== null) {
                         $validator->errors()->add(
                             'ext_len',
@@ -294,11 +342,37 @@ class TenantController extends Controller
 
     	if ($validator->fails()) {
     		return response()->json($validator->errors(),422);
-    	}		
+    	}
+
+        $storedCountry = (string) ($tenant->getAttribute('serving_country') ?? '');
+        $emergencyChanged = $storedCountry !== '' && $request->exists('emergency')
+            && (string) $request->input('emergency') !== (string) ($tenant->emergency ?? '');
+        if ($emergencyChanged) {
+            $emergencyError = \App\Support\EmergencyNumbers::error($request->input('emergency'));
+            if ($emergencyError !== null) {
+                return response()->json(['message' => $emergencyError, 'errors' => ['emergency' => [$emergencyError]]], 422);
+            }
+        }
+        if ($storedCountry !== '') {
+            $countryChanged = $request->exists('serving_country')
+                && strtoupper((string) $request->input('serving_country')) !== $storedCountry;
+            $dialChanged = $request->has('countrycode')
+                && (int) $request->input('countrycode') !== (int) $tenant->countrycode;
+            if ($countryChanged || $dialChanged) {
+                $message = 'Changing the country of an existing tenant requires a country-change preview.';
+
+                return response()->json(['message' => $message, 'errors' => ['countrycode' => [$message]]], 422);
+            }
+        }
 
 // Move post variables to the model  
-
 		move_request_to_model($request,$tenant,$this->updateableColumns);
+        if ($emergencyChanged) {
+            $tenant->emergency = \App\Support\EmergencyNumbers::normalize($request->input('emergency'));
+        } elseif ($storedCountry !== '' && $request->exists('emergency')) {
+            // Preserve an existing empty list; NULL would fall back to the global list.
+            $tenant->emergency = $tenant->getOriginal('emergency');
+        }
         if ($request->has('callrecord_1')) {
             $tenant->callrecord_1 = Tenant::normalizeCallrecord1($request->input('callrecord_1'));
         }

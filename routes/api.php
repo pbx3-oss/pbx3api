@@ -106,6 +106,9 @@ Route::middleware(['fleet.token'])->prefix('fleet')->group(function () {
     Route::get('identity', [FleetMobilityController::class, 'identity']);
     Route::get('egress-qualify', [FleetMobilityController::class, 'egressQualify']);
     Route::post('tenants', [FleetMobilityController::class, 'storeTenant']);
+    Route::get('tenants/{tenant}/serving-country', [FleetMobilityController::class, 'tenantServingCountry']);
+    Route::get('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'show']);
+    Route::post('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'store']);
     Route::post('tenants/{tenant}/export', [FleetMobilityController::class, 'export']);
     Route::post('tenants/import', [FleetMobilityController::class, 'import']);
     Route::post('commit', [FleetMobilityController::class, 'commit']);
@@ -301,6 +304,15 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
  */
 Route::middleware(['auth:sanctum', 'ability:admin,tenant,desk'])->group(function () {
     Route::get('sysglobals', [SysglobalController::class, 'index']);
+    Route::get('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'show']);
+});
+
+Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
+    Route::post('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'store']);
+    Route::post('serving-country/preview', [\App\Http\Controllers\ServingCountryController::class, 'preview']);
+    Route::get('serving-country/tenant-warnings', [\App\Http\Controllers\ServingCountryWarningController::class, 'tenant']);
+    Route::get('serving-country/extension-warnings', [\App\Http\Controllers\ServingCountryWarningController::class, 'extension']);
+    Route::get('serving-country/trunk-warnings', [\App\Http\Controllers\ServingCountryWarningController::class, 'trunk']);
 });
 
 /**

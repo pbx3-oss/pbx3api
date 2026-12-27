@@ -329,7 +329,7 @@ class CdrIndexService
     public function destWhereToday(array $filters = []): array
     {
         $timezone = SiteTimezone::id();
-        $home = preg_replace('/\D+/', '', (string) config('pbx3_cdr.home_country_code', '44')) ?: '44';
+        $home = app(\App\Services\Tenant\ServingCountry::class)->homeCountryCode();
         $empty = [
             'available' => false,
             'timezone' => $timezone,

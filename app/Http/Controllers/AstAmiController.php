@@ -150,6 +150,13 @@ class AstAmiController extends Controller
         $this->assertTwinKeyAllowed($key);
 
         $amiHandle = $this->amiHandle();
+        $extension = Extension::where('shortuid', $key)->first()
+            ?? Extension::where('pkey', $key)->first();
+        if ($extension !== null) {
+            $value = \App\Services\Tenant\ForwardingDestination::runtime(
+                $amiHandle, 'srktwin', $key, (string) $extension->pkey, $extension->cluster, $value
+            );
+        }
         $result = $amiHandle->PutDB('srktwin', $key, $value);
         $amiHandle->logout();
 

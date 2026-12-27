@@ -255,6 +255,8 @@ class RouteProfileController extends Controller
      */
     private function replaceLines(RouteProfile $profile, string $clusterShortuid, $lines): void
     {
+        $previous = RouteProfileLine::where('profile', $profile->shortuid)->get()
+            ->mapWithKeys(fn ($line) => [strtolower((string) $line->mode) => (string) $line->destination])->all();
         RouteProfileLine::where('profile', $profile->shortuid)->delete();
         if (is_array($lines)) {
             foreach ($lines as $line) {
@@ -266,6 +268,7 @@ class RouteProfileController extends Controller
                 if ($mode === '' || $dest === '') {
                     continue;
                 }
+                $preserve = array_key_exists(strtolower($mode), $previous) && $previous[strtolower($mode)] === $dest;
                 $row = new RouteProfileLine;
                 $row->id = generate_ksuid();
                 $row->shortuid = generate_shortuid();
@@ -273,6 +276,7 @@ class RouteProfileController extends Controller
                 $row->cluster = $clusterShortuid;
                 $row->mode = $mode;
                 $row->destination = $dest;
+                $row->preserveDestination = $preserve;
                 $row->save();
             }
         }

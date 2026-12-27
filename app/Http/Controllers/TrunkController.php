@@ -67,6 +67,11 @@ class TrunkController extends Controller
 					$fail($error);
 				}
 			}],
+			'send_pai' => ['nullable', 'in:YES,NO', function ($attribute, $value, $fail) {
+				if (! Schema::hasColumn('trunks', 'send_pai')) {
+					$fail('Upgrade the PBX3 package before setting P-Asserted-Identity.');
+				}
+			}],
 			'transport' => 'in:udp,tcp,tls,wss',
 			'trunkname' => 'string|nullable',
 			'username' => 'string|nullable',
@@ -414,6 +419,8 @@ class TrunkController extends Controller
 			'active',
 			// Solo DID normalize — fleet Egress already receives +E.164 from the SBC.
 			'inbound_transform',
+			// Fleet carrier identity is rendered by the SBC.
+			'send_pai',
 		];
 	}
 

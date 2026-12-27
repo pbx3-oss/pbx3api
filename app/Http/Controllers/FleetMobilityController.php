@@ -124,6 +124,23 @@ class FleetMobilityController extends Controller
         return $tenants->save($request);
     }
 
+    /** Read-only tenant origin for the fleet catalog. */
+    public function tenantServingCountry(string $tenant): JsonResponse
+    {
+        $row = \Illuminate\Support\Facades\DB::table('cluster')->where('shortuid', $tenant)->first();
+        if ($row === null) {
+            return response()->json(['message' => "Tenant not found: {$tenant}"], 404);
+        }
+        $country = strtoupper(trim((string) ($row->serving_country ?? '')));
+        $instance = \Illuminate\Support\Facades\DB::table('globals')->where('pkey', 'global')->value('id');
+
+        return response()->json([
+            'shortuid' => (string) $row->shortuid,
+            'instance_id' => (string) ($instance ?? ''),
+            'serving_country' => $country !== '' ? $country : null,
+        ]);
+    }
+
     /**
      * T1 — per-table wipe blast-radius counts before Fleet Delete confirm (informational).
      */
