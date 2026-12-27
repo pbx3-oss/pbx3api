@@ -94,16 +94,16 @@ test('UK pack seeds HR_* with Tenant-wide ON and default profile attach', functi
         ->and($uk070->defaultclosed)->toBe('YES')
         ->and($uk070->orideopen)->toBe('YES')
         ->and($uk070->orideclosed)->toBe('YES')
-        ->and($uk070->dialplan)->toContain('_070.')
-        ->and($uk070->dialplan)->toContain('_+4470.')
-        ->and($uk070->dialplan)->not->toContain('_071.');
+        ->and($uk070->dialplan)->toContain('+4470')
+        ->and($uk070->dialplan)->toContain('+4476')
+        ->and($uk070->dialplan)->not->toContain('+4471');
 
     $off = $byPkey->get(SeedCosHighRiskOnTenantCreate::PKEY_OFFSHORE);
     expect($off->orideopen)->toBe('YES')
         ->and($off->orideclosed)->toBe('YES')
-        ->and($off->dialplan)->toContain('_001268.')
-        ->and($off->dialplan)->toContain('_+1268.')
-        ->and($off->dialplan)->toContain('_00252.');
+        ->and($off->dialplan)->toContain('+1268')
+        ->and($off->dialplan)->toContain('+252')
+        ->and($off->dialplan)->not->toContain('_00');
 
     $default = CosProfile::query()
         ->where('cluster', 'tenanta1')
@@ -125,7 +125,7 @@ test('UK pack seeds HR_* with Tenant-wide ON and default profile attach', functi
     expect(CosProfile::where('cluster', 'tenanta1')->whereRaw("upper(trim(is_default)) = 'YES'")->count())->toBe(1);
 });
 
-test('US pack seeds single HR_OFFSHORE with 1NPA forms and default profile', function () {
+test('US pack seeds single HR_OFFSHORE with + prefixes and default profile', function () {
     $tenant = new Tenant;
     $tenant->shortuid = 'tenantb1';
     $tenant->pkey = 'TenantB';
@@ -137,9 +137,9 @@ test('US pack seeds single HR_OFFSHORE with 1NPA forms and default profile', fun
     expect($off->pkey)->toBe(SeedCosHighRiskOnTenantCreate::PKEY_OFFSHORE)
         ->and($off->orideopen)->toBe('YES')
         ->and($off->orideclosed)->toBe('YES')
-        ->and($off->dialplan)->toContain('_1268.')
-        ->and($off->dialplan)->toContain('_011252.')
-        ->and($off->dialplan)->toContain('_070.');
+        ->and($off->dialplan)->toContain('+1268')
+        ->and($off->dialplan)->toContain('+252')
+        ->and($off->dialplan)->toContain('+4470');
 
     $default = CosProfile::query()
         ->where('cluster', 'tenantb1')
@@ -158,15 +158,15 @@ test('force refreshes dialplan on existing rule and keeps floor ON', function ()
     app(SeedCosHighRiskOnTenantCreate::class)->seed($tenant, 'uk');
     ClassOfService::where('cluster', 'tenantc1')
         ->where('pkey', SeedCosHighRiskOnTenantCreate::PKEY_UK070)
-        ->update(['dialplan' => '_999.', 'orideopen' => 'NO', 'orideclosed' => 'NO']);
+        ->update(['dialplan' => '+999', 'orideopen' => 'NO', 'orideclosed' => 'NO']);
 
     $rows = app(SeedCosHighRiskOnTenantCreate::class)->seed($tenant, 'uk', true);
     expect($rows)->not->toBeEmpty();
     $uk070 = ClassOfService::where('cluster', 'tenantc1')
         ->where('pkey', SeedCosHighRiskOnTenantCreate::PKEY_UK070)
         ->first();
-    expect($uk070->dialplan)->toContain('_070.')
-        ->and($uk070->dialplan)->not->toBe('_999.')
+    expect($uk070->dialplan)->toContain('+4470')
+        ->and($uk070->dialplan)->not->toBe('+999')
         ->and($uk070->orideopen)->toBe('YES')
         ->and($uk070->orideclosed)->toBe('YES');
 });

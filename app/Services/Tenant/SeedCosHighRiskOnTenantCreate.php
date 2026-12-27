@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * + COS_PROFILE_REQUIREMENTS.md §2.3 / Slice C:
  *   HR_* → Tenant-wide ON (oride*) + attached to tenant default profile.
  *
- * Patterns: config/cos/highrisk-{uk|us}-starter.dialplan
+ * Prefixes: config/cos/highrisk-{uk|us}-starter.dialplan (+E.164 / INTL)
  * Enable create-path: PBX3_COS_HIGHRISK_SEED=true + PBX3_COS_HIGHRISK_LOCALE=uk|us
  */
 final class SeedCosHighRiskOnTenantCreate
