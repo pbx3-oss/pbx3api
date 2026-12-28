@@ -206,7 +206,7 @@ final class Pbx3ServingCountry
     {
         $map = [
             'globals' => ['serving_country_state', 'serving_country', 'serving_country_config'],
-            'cluster' => ['serving_country', 'serving_country_config', 'serving_country_prefixes', 'allowed_numbers'],
+            'cluster' => ['serving_country', 'serving_country_config', 'serving_country_prefixes', 'allowed_numbers', 'serving_country_transform'],
         ];
         foreach ($map as $table => $cols) {
             $have = self::columns($db, $table);
@@ -218,6 +218,192 @@ final class Pbx3ServingCountry
                     $db->exec("ALTER TABLE {$table} ADD COLUMN {$col} TEXT");
                 }
             }
+        }
+        $db->exec(self::auditSchema());
+    }
+
+    public static function auditSchema(): string
+    {
+        return 'CREATE TABLE IF NOT EXISTS serving_country_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            tenant TEXT,
+            action TEXT NOT NULL,
+            from_country TEXT,
+            to_country TEXT,
+            details TEXT NOT NULL
+        )';
+    }
+
+    public static function hasTable(PDO $db, string $table): bool
+    {
+        $q = $db->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+        $q->execute([$table]);
+        $found = (bool) $q->fetchColumn();
+        $q->closeCursor();
+
+        return $found;
+    }
+
+    public static function json($value): string
+    {
+        return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+
+    public static function record(PDO $db, string $actor, ?string $tenant, string $action, ?string $from, ?string $to, array $details): void
+    {
+        $db->exec(self::auditSchema());
+        $q = $db->prepare('INSERT INTO serving_country_audit(created_at,actor,tenant,action,from_country,to_country,details) VALUES (?,?,?,?,?,?,?)');
+        $q->execute([gmdate('Y-m-d\TH:i:s\Z'), $actor, $tenant, $action, $from, $to, self::json($details)]);
+    }
+
+    public static function dialCode($value): string
+    {
+        $v = trim((string) $value);
+        if (str_starts_with($v, '+')) {
+            $v = substr($v, 1);
+        }
+
+        return preg_match('/^[1-9][0-9]{0,2}$/D', $v) ? $v : '';
+    }
+
+    /** A preset is inferred only when its dial code identifies one country. */
+    public static function inferCountry($dialCode): ?string
+    {
+        $cc = self::dialCode($dialCode);
+        if ($cc === '' || in_array($cc, ['1', '7'], true)) {
+            return null;
+        }
+        $matches = [];
+        foreach (self::presets() as $code => $p) {
+            if ($p['dial_code'] === $cc) {
+                $matches[] = $code;
+            }
+        }
+
+        return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    /** Set the instance default from upgraded tenants without changing numbering settings. */
+    public static function completeUpgrade(PDO $db, string $actor): void
+    {
+        $s = self::state($db);
+        if ($s['state'] !== 'legacy') {
+            return;
+        }
+        $tenants = $db->query('SELECT * FROM cluster ORDER BY rowid')->fetchAll(PDO::FETCH_ASSOC);
+        $chosen = null;
+        $hasDefault = false;
+        foreach ($tenants as $t) {
+            if ((string) $t['pkey'] === 'default') {
+                $hasDefault = true;
+                $chosen = $t;
+                break;
+            }
+        }
+        if (! $hasDefault && $tenants !== []) {
+            $configs = [];
+            foreach ($tenants as $t) {
+                if (trim((string) ($t['serving_country'] ?? '')) === '') {
+                    return;
+                }
+                $configs[(string) $t['serving_country'].'|'.(string) ($t['countrycode'] ?? '')] = true;
+            }
+            if (count($configs) === 1) {
+                $chosen = $tenants[0];
+            }
+        }
+        if ($chosen === null || trim((string) ($chosen['serving_country'] ?? '')) === '') {
+            return;
+        }
+        $config = json_decode((string) ($chosen['serving_country_config'] ?? ''), true);
+        if (! is_array($config)) {
+            return;
+        }
+        $q = $db->prepare("UPDATE globals SET serving_country_state='selected', serving_country=?, serving_country_config=?");
+        $q->execute([$chosen['serving_country'], self::json($config)]);
+        self::record($db, $actor, null, 'upgrade', null, (string) $chosen['serving_country'], [
+            'source_tenant' => (string) ($chosen['shortuid'] ?? $chosen['pkey']),
+            'preserved' => true,
+        ]);
+    }
+
+    /**
+     * Preserve emergency numbers that legacy calls exempted through Instance Globals.
+     * Returns the value to store for the tenant.
+     */
+    public static function upgradedEmergency(array $tenant, array $globals)
+    {
+        $current = $tenant['emergency'] ?? null;
+        if ($current === null) {
+            return null; // NULL continues to use Instance Globals.
+        }
+        $existing = preg_split('/[\s,]+/', trim((string) $current), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $global = preg_split('/[\s,]+/', trim((string) ($globals['emergency'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $missing = [];
+        foreach ($global as $n) {
+            if (preg_match('/^[0-9]{2,6}$/D', $n) && ! in_array($n, $existing, true) && ! in_array($n, $missing, true)) {
+                $missing[] = $n;
+            }
+        }
+        if ($missing === []) {
+            return $current;
+        }
+
+        return implode(' ', array_merge($existing, $missing));
+    }
+
+    /** Upgrade existing tenants. Existing numbering settings remain unchanged. */
+    public static function upgrade(PDO $db, string $actor = 'upgrade'): array
+    {
+        self::migrate($db);
+        $own = ! $db->inTransaction();
+        if ($own) {
+            $db->exec('BEGIN IMMEDIATE');
+        }
+        try {
+            $result = ['assigned' => [], 'needs_choice' => []];
+            $s = self::state($db);
+            if ($s['state'] !== 'pending') {
+                $g = $db->query('SELECT * FROM globals LIMIT 1')->fetch(PDO::FETCH_ASSOC) ?: [];
+                $tenants = $db->query('SELECT * FROM cluster ORDER BY rowid')->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($tenants as $t) {
+                    if (trim((string) ($t['serving_country'] ?? '')) !== '') {
+                        continue;
+                    }
+                    $id = (string) (($t['shortuid'] ?? '') !== '' ? $t['shortuid'] : $t['pkey']);
+                    $code = self::inferCountry($t['countrycode'] ?? '');
+                    if ($code === null) {
+                        $result['needs_choice'][] = $id;
+                        continue;
+                    }
+                    $c = self::presets()[$code];
+                    $emergency = self::upgradedEmergency($t, $g);
+                    $q = $db->prepare('UPDATE cluster SET serving_country=?, serving_country_config=?, serving_country_prefixes=?, emergency=? WHERE id=?');
+                    $q->execute([$code, self::json($c), self::prefixes($c), $emergency, $t['id']]);
+                    $details = ['dial_code' => $c['dial_code'], 'preserved' => true];
+                    if ($emergency !== ($t['emergency'] ?? null)) {
+                        $details['emergency'] = ['before' => $t['emergency'] ?? null, 'after' => $emergency];
+                    }
+                    self::record($db, $actor, $id, 'upgrade', null, $code, $details);
+                    $result['assigned'][$id] = $code;
+                }
+                self::completeUpgrade($db, $actor);
+                if ($result['assigned'] !== []) {
+                    $db->exec("UPDATE globals SET mycommit='YES'");
+                }
+            }
+            if ($own) {
+                $db->exec('COMMIT');
+            }
+
+            return $result;
+        } catch (Throwable $e) {
+            if ($own && $db->inTransaction()) {
+                $db->exec('ROLLBACK');
+            }
+            throw $e;
         }
     }
 
@@ -458,8 +644,8 @@ if (PHP_SAPI === 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
             }
             exit(0);
         }
-        if (! in_array($cmd, ['pending', 'apply', 'check', 'status', 'migrate'], true) || ! isset($argv[2])) {
-            throw new InvalidArgumentException('Usage: serving-country.php list|prepare OUTPUT|pending DB|apply DB [FILE|-]|check DB [FILE|-]|status DB|migrate DB');
+        if (! in_array($cmd, ['pending', 'apply', 'check', 'status', 'migrate', 'upgrade'], true) || ! isset($argv[2])) {
+            throw new InvalidArgumentException('Usage: serving-country.php list|prepare OUTPUT|pending DB|apply DB [FILE|-]|check DB [FILE|-]|status DB|migrate DB|upgrade DB');
         }
         $path = $argv[2];
         if (! is_file($path)) {
@@ -467,7 +653,15 @@ if (PHP_SAPI === 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
         }
         $db = new PDO('sqlite:'.$path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $db->exec('PRAGMA busy_timeout=5000');
-        if ($cmd === 'migrate') {
+        if ($cmd === 'upgrade') {
+            $r = Pbx3ServingCountry::upgrade($db);
+            foreach ($r['assigned'] as $tenant => $country) {
+                echo "Tenant {$tenant}: serving country {$country}\n";
+            }
+            foreach ($r['needs_choice'] as $tenant) {
+                echo "Tenant {$tenant}: choose a serving country on the tenant page in the admin interface.\n";
+            }
+        } elseif ($cmd === 'migrate') {
             Pbx3ServingCountry::migrate($db);
         } elseif ($cmd === 'pending') {
             Pbx3ServingCountry::markPending($db);

@@ -106,7 +106,11 @@ Route::middleware(['fleet.token'])->prefix('fleet')->group(function () {
     Route::get('identity', [FleetMobilityController::class, 'identity']);
     Route::get('egress-qualify', [FleetMobilityController::class, 'egressQualify']);
     Route::post('tenants', [FleetMobilityController::class, 'storeTenant']);
+    Route::post('serving-country/preflight', [FleetMobilityController::class, 'countryPreflight']);
     Route::get('tenants/{tenant}/serving-country', [FleetMobilityController::class, 'tenantServingCountry']);
+    Route::post('tenants/{tenant}/serving-country/preview', [\App\Http\Controllers\TenantCountryController::class, 'preview']);
+    Route::put('tenants/{tenant}/serving-country', [\App\Http\Controllers\TenantCountryController::class, 'update']);
+    Route::get('tenants/{tenant}/serving-country/details', [\App\Http\Controllers\TenantCountryController::class, 'show']);
     Route::get('tenants/{tenant}/allowed-numbers', [\App\Http\Controllers\AllowedNumbersController::class, 'show']);
     Route::put('tenants/{tenant}/allowed-numbers', [\App\Http\Controllers\AllowedNumbersController::class, 'update']);
     Route::get('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'show']);
@@ -309,7 +313,14 @@ Route::middleware(['auth:sanctum', 'ability:admin,tenant,desk'])->group(function
     Route::get('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'show']);
 });
 
+Route::middleware(['auth:sanctum', 'ability:admin,tenant'])->group(function () {
+    Route::get('serving-country/tenants/{tenant}', [\App\Http\Controllers\TenantCountryController::class, 'show']);
+});
+
 Route::middleware(['auth:sanctum', 'abilities:admin'])->group(function () {
+    Route::get('serving-country/unresolved', [\App\Http\Controllers\TenantCountryController::class, 'unresolved']);
+    Route::post('serving-country/tenants/{tenant}/preview', [\App\Http\Controllers\TenantCountryController::class, 'preview']);
+    Route::put('serving-country/tenants/{tenant}', [\App\Http\Controllers\TenantCountryController::class, 'update']);
     Route::post('serving-country', [\App\Http\Controllers\ServingCountryController::class, 'store']);
     Route::post('serving-country/preview', [\App\Http\Controllers\ServingCountryController::class, 'preview']);
     Route::get('serving-country/tenant-warnings', [\App\Http\Controllers\ServingCountryWarningController::class, 'tenant']);

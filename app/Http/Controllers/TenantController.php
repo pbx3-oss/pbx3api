@@ -353,6 +353,11 @@ class TenantController extends Controller
                 return response()->json(['message' => $emergencyError, 'errors' => ['emergency' => [$emergencyError]]], 422);
             }
         }
+        if ($storedCountry === '' && $request->filled('serving_country')) {
+            $message = 'Changing the country of an existing tenant requires a country-change preview.';
+
+            return response()->json(['message' => $message, 'errors' => ['serving_country' => [$message]]], 422);
+        }
         if ($storedCountry !== '') {
             $countryChanged = $request->exists('serving_country')
                 && strtoupper((string) $request->input('serving_country')) !== $storedCountry;
