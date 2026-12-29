@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Trunk;
 use App\Services\CosTrunkWarnings;
 use App\Services\Fleet\FleetPostureService;
+use App\Services\IdentityPolicy;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -70,6 +71,16 @@ class TrunkController extends Controller
 			'send_pai' => ['nullable', 'in:YES,NO', function ($attribute, $value, $fail) {
 				if (! Schema::hasColumn('trunks', 'send_pai')) {
 					$fail('Upgrade the PBX3 package before setting P-Asserted-Identity.');
+				}
+			}],
+			'identity_policy' => ['nullable', 'string', 'max:1024', function ($attribute, $value, $fail) {
+				if (! Schema::hasColumn('trunks', 'identity_policy')) {
+					$fail('Upgrade the PBX3 package before setting caller identity overrides.');
+					return;
+				}
+				$error = IdentityPolicy::validationError($value === null ? null : (string) $value);
+				if ($error !== null) {
+					$fail($error);
 				}
 			}],
 			'transport' => 'in:udp,tcp,tls,wss',
@@ -421,6 +432,7 @@ class TrunkController extends Controller
 			'inbound_transform',
 			// Fleet carrier identity is rendered by the SBC.
 			'send_pai',
+			'identity_policy',
 		];
 	}
 

@@ -59,6 +59,7 @@ class Trunk extends Model
         'inbound_transform',
         'cos_map',
         'send_pai',
+        'identity_policy',
         'transport',
         'trunkname',
         'username',
