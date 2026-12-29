@@ -28,7 +28,7 @@ class TenantController extends Controller
 			'cfwdextern_rule' => 'in:YES,NO',
 			'cfwd_progress' => 'in:enabled,disabled',
 			'cfwd_answer' => 'in:enabled,disabled',
-			'clusterclid' => 'nullable|string|regex:/^\d*$/',
+			'clusterclid' => 'nullable|string|regex:/^\+?\d*$/',
 			'chanmax' => 'integer',
 			'cname' => 'string|nullable',
 			'countrycode' => 'integer',
