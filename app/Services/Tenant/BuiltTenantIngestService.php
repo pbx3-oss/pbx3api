@@ -137,8 +137,27 @@ class BuiltTenantIngestService
         }
 
         $fleet = app(FleetPostureService::class)->isFleetNode();
+        $country = null;
+        $countryCheck = null;
         if (! $fleet) {
             $warnings[] = 'Node is not in fleet posture — route.path* will not be forced to Egress';
+        }
+
+        if (trim((string) ($cluster['serving_country'] ?? '')) !== '') {
+            $countryService = app(TenantCountryMobility::class);
+            $sourceFleet = $this->tableExists($src, 'trunks')
+                && (bool) $src->query("SELECT 1 FROM trunks WHERE pkey='Egress' AND active='YES'")->fetchColumn();
+            $country = $countryService->snapshot($src, $clusterId, true, $sourceFleet);
+            if ($country !== null) {
+                $country['route_paths'] = $countryService->routePaths($src, $cluster);
+                $check = $countryService->check($this->openHomePdo(), $country, [
+                    'shortuid' => $finalShortuid,
+                    'pkey' => $pkey,
+                ]);
+                $errors = array_merge($errors, $check['errors']);
+                $warnings = array_merge($warnings, $check['warnings']);
+                $countryCheck = $check;
+            }
         }
 
         return [
@@ -161,6 +180,8 @@ class BuiltTenantIngestService
             ],
             'row_counts' => $rowCounts,
             'source_aliases' => $sourceAliases,
+            'serving_country' => $country,
+            'country_check' => $countryCheck,
             'blocking_errors' => $errors,
             'warnings' => $warnings,
             'enroll_hint' => $finalShortuid !== '' && $finalFqdn !== ''
@@ -228,6 +249,12 @@ class BuiltTenantIngestService
                     $pkey,
                     $newId
                 );
+            }
+
+            if (! empty($plan['serving_country']) && ! empty($plan['country_check'])) {
+                $country = $plan['serving_country'];
+                $country['_tenant'] = $clusterRow;
+                app(TenantCountryMobility::class)->finishImport($target, $country, $plan['country_check'], null);
             }
 
             $target->commit();

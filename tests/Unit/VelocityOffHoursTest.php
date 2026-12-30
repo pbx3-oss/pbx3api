@@ -117,9 +117,8 @@ test('VelocityOffHoursScanner ignores premium CDR outside window', function () {
         'pbx3_ops.velocity_off_hours_window_minutes' => 5,
         'pbx3_ops.velocity_prefixes' => CdrFixtureService::LAB_PREMIUM_PREFIX,
         'pbx3_ops.velocity_off_hours_tz' => 'UTC',
-        // Empty dow list never matches (clock requires listed dow when present).
         'pbx3_ops.velocity_off_hours_windows' => [
-            ['dow' => [1], 'start' => '00:00', 'end' => '00:01'],
+            ['dow' => [0, 1, 2, 3, 4, 5, 6], 'start' => '18:00', 'end' => '06:00'],
         ],
         'pbx3_ops.velocity_state_path' => $state,
         'pbx3_ops.velocity_instance_id' => 'labinst01',
@@ -127,11 +126,6 @@ test('VelocityOffHoursScanner ignores premium CDR outside window', function () {
         'pbx3_ops.gatekeeper_url' => 'https://control.example',
         'pbx3_ops.gatekeeper_token' => 'test-token',
         'pbx3_ops.gatekeeper_http_verify' => false,
-    ]);
-
-    // No windows → clock never matches.
-    config([
-        'pbx3_ops.velocity_off_hours_windows' => [],
     ]);
 
     (new CdrFixtureService(new CdrIndexService))->seed([
@@ -142,23 +136,124 @@ test('VelocityOffHoursScanner ignores premium CDR outside window', function () {
         'force' => true,
     ]);
 
+    $calldate = velocityOffHoursRecentTime(null, '12:00');
+    $pdo = new PDO('sqlite:'.$path);
+    $pdo->prepare('UPDATE cdr SET calldate = ?')->execute([$calldate]);
+    $pdo = null;
+    config(['pbx3_ops.velocity_off_hours_window_minutes' => 8 * 24 * 60]);
+
     Http::fake();
+
+    $query = new VelocityCdrQuery(new CdrIndexService);
+    $scanner = new VelocityOffHoursScanner(
+        new GatekeeperOpsClient,
+        $query,
+        new VelocityPhoneActuator(new VelocityPhoneAttributor),
+        new VelocityOffHoursClock
+    );
+
+    $premium = $query->candidates(8 * 24 * 60);
+    expect($premium['available'])->toBeTrue()
+        ->and($premium['total'])->toBe(12);
+
+    $out = $scanner->run();
+    expect($out['scanned'])->toBeTrue()
+        ->and($out['errors'])->toBe([])
+        ->and($out['emitted'])->toBe(0)
+        ->and($out['candidates'])->toBe(0);
+    Http::assertNothingSent();
+
+    // The same calls must trigger an alert when the window includes them.
+    config([
+        'pbx3_ops.velocity_off_hours_windows' => [
+            ['dow' => [0, 1, 2, 3, 4, 5, 6], 'start' => '11:00', 'end' => '13:00'],
+        ],
+    ]);
+
+    $inside = $scanner->run();
+    expect($inside['emitted'])->toBe(1)
+        ->and($inside['candidates'])->toBe(12)
+        ->and($inside['errors'])->toBe([]);
+    Http::assertSentCount(1);
+
+    @unlink($path);
+    @unlink($state);
+});
+
+function velocityOffHoursRecentTime(?int $dow, string $time): string
+{
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $candidate = new DateTimeImmutable($now->format('Y-m-d').' '.$time.':00', new DateTimeZone('UTC'));
+    while ($candidate > $now || ($dow !== null && (int) $candidate->format('w') !== $dow)) {
+        $candidate = $candidate->modify('-1 day');
+    }
+
+    return $candidate->format('Y-m-d H:i:s');
+}
+
+test('VelocityOffHoursScanner uses default weekend windows when none are configured', function (int $dow, string $time, int $expected) {
+    $path = sys_get_temp_dir().'/pbx3-vel-oh-default-'.bin2hex(random_bytes(4)).'.db';
+    $state = sys_get_temp_dir().'/pbx3-vel-oh-default-state-'.bin2hex(random_bytes(4)).'.json';
+
+    config([
+        'pbx3_cdr.sqlite_path' => $path,
+        'pbx3_ops.velocity_enabled' => true,
+        'pbx3_ops.velocity_off_hours_enabled' => true,
+        'pbx3_ops.velocity_act_enabled' => false,
+        'pbx3_ops.velocity_policy_mode' => 'local',
+        'pbx3_ops.velocity_off_hours_threshold' => 10,
+        'pbx3_ops.velocity_off_hours_window_minutes' => 8 * 24 * 60,
+        'pbx3_ops.velocity_prefixes' => CdrFixtureService::LAB_PREMIUM_PREFIX,
+        'pbx3_ops.velocity_off_hours_tz' => 'UTC',
+        'pbx3_ops.velocity_off_hours_windows' => [],
+        'pbx3_ops.velocity_state_path' => $state,
+        'pbx3_ops.velocity_instance_id' => 'labinst01',
+        'pbx3_ops.velocity_instance_fqdn' => '08jzwn.pbx3.com',
+        'pbx3_ops.gatekeeper_url' => 'https://control.example',
+        'pbx3_ops.gatekeeper_token' => 'test-token',
+        'pbx3_ops.gatekeeper_http_verify' => false,
+    ]);
+
+    (new CdrFixtureService(new CdrIndexService))->seed([
+        'path' => $path,
+        'deck' => 'irsf',
+        'count' => 12,
+        'src' => '1001',
+        'force' => true,
+    ]);
+
+    $pdo = new PDO('sqlite:'.$path);
+    $pdo->prepare('UPDATE cdr SET calldate = ?')->execute([velocityOffHoursRecentTime($dow, $time)]);
+    $pdo = null;
+
+    Http::fake();
+
+    $query = new VelocityCdrQuery(new CdrIndexService);
+    expect($query->candidates(8 * 24 * 60)['total'])->toBe(12);
 
     $scanner = new VelocityOffHoursScanner(
         new GatekeeperOpsClient,
-        new VelocityCdrQuery(new CdrIndexService),
+        $query,
         new VelocityPhoneActuator(new VelocityPhoneAttributor),
         new VelocityOffHoursClock
     );
 
     $out = $scanner->run();
-    expect($out['emitted'])->toBe(0)
-        ->and($out['candidates'])->toBe(0);
-    Http::assertNothingSent();
+    expect($out['scanned'])->toBeTrue()
+        ->and($out['errors'])->toBe([])
+        ->and($out['emitted'])->toBe($expected)
+        ->and($out['candidates'])->toBe($expected === 1 ? 12 : 0);
+    Http::assertSentCount($expected);
 
     @unlink($path);
     @unlink($state);
-});
+})->with([
+    'Saturday evening' => [6, '19:30', 1],
+    'Sunday early morning' => [0, '02:00', 1],
+    'Sunday evening' => [0, '21:00', 1],
+    'Saturday noon' => [6, '12:00', 0],
+    'Monday daytime' => [1, '10:00', 0],
+]);
 
 test('VelocityOrchestrator runs IRSF and optional off-hours', function () {
     $path = sys_get_temp_dir().'/pbx3-vel-orch-'.bin2hex(random_bytes(4)).'.db';

@@ -72,6 +72,32 @@ class ClassOfServiceController extends Controller
     {
         $cosrules = $this->applyClusterScope(ClassOfService::query())->orderBy('cname', 'asc')->orderBy('pkey', 'asc')->get();
         attach_tenant_pkey_to_collection($cosrules);
+        $tenantCodes = [];
+        try {
+            foreach (\Illuminate\Support\Facades\DB::table('cluster')->get(['shortuid', 'pkey', 'countrycode']) as $tenant) {
+                $code = trim((string) $tenant->countrycode);
+                $code = $code === '' ? '44' : ltrim($code, '+');
+                $tenantCodes[(string) $tenant->shortuid] = $code;
+                $tenantCodes[(string) $tenant->pkey] = $code;
+            }
+        } catch (\Throwable $e) {
+            $tenantCodes = [];
+        }
+        foreach ($cosrules as $rule) {
+            $tokens = preg_split('/\s+/', trim((string) $rule->dialplan), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $display = $rule->dialplan ?? '—';
+            if (in_array('INTL', $tokens, true)) {
+                $code = $tenantCodes[(string) $rule->cluster] ?? '';
+                $display = $code !== ''
+                    ? "Block international calls: all numbers outside +{$code}"
+                    : "Block international calls: all numbers outside the tenant's country dialing code";
+                $prefixes = array_values(array_filter($tokens, fn ($token) => $token !== 'INTL'));
+                if ($prefixes) {
+                    $display .= '; also blocks: '.implode(' ', $prefixes);
+                }
+            }
+            $rule->blocked_destinations = $display;
+        }
         return Pdf::loadView('exports.cosrules-pdf', ['cosrules' => $cosrules])
             ->setPaper('a4', 'landscape')
             ->download('cosrules.pdf');

@@ -103,7 +103,7 @@ class HomePulseService
                         'domestic' => 0,
                         'empty' => 0,
                         'total' => 0,
-                        'home_country_code' => (string) config('pbx3_cdr.home_country_code', '44'),
+                        'home_country_code' => app(\App\Services\Tenant\ServingCountry::class)->homeCountryCode(),
                     ],
                 ];
             }
@@ -480,7 +480,7 @@ class HomePulseService
                     'domestic' => (int) ($dest['domestic'] ?? 0),
                     'empty' => (int) ($dest['empty'] ?? 0),
                     'total' => (int) ($dest['total'] ?? 0),
-                    'home_country_code' => (string) ($dest['home_country_code'] ?? config('pbx3_cdr.home_country_code', '44')),
+                    'home_country_code' => (string) ($dest['home_country_code'] ?? app(\App\Services\Tenant\ServingCountry::class)->homeCountryCode()),
                 ],
             ];
         });

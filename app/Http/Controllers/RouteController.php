@@ -99,7 +99,7 @@ class RouteController extends Controller
             $extLen = ExtLenPolicy::forClusterIdentifier($clusterShortuid);
             $dialplan = $request->input('dialplan');
             if ($dialplan !== null && trim((string) $dialplan) !== '') {
-                $err = ExtLenPolicy::dialplanError((string) $dialplan, $extLen);
+                $err = \App\Support\EmergencyNumbers::dialplanError((string) $dialplan, $extLen, $clusterShortuid);
                 if ($err !== null) {
                     $validator->errors()->add('dialplan', $err);
                 }
@@ -153,7 +153,7 @@ class RouteController extends Controller
                     ? (string) $request->input('dialplan')
                     : (string) ($route->dialplan ?? '');
                 $extLen = ExtLenPolicy::forClusterIdentifier($clusterShortuid);
-                $err = ExtLenPolicy::dialplanError($dialplan, $extLen);
+                $err = \App\Support\EmergencyNumbers::dialplanError($dialplan, $extLen, $clusterShortuid);
                 if ($err !== null) {
                     $validator->errors()->add('dialplan', $err);
                 }

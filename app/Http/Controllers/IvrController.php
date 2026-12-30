@@ -201,6 +201,7 @@ class IvrController extends Controller
     			if ($id === null || $id === '') {
     				return Response::json(['Error' => 'Ivr id is missing'], 409);
     			}
+    			\App\Services\Tenant\ForwardingDestination::model($ivr);
     			$dirty = $ivr->getDirty();
     			Ivr::where('id', $id)->update($dirty);
     			$ivr->syncOriginal();

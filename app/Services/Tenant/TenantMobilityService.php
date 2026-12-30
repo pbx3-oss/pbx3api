@@ -107,6 +107,17 @@ class TenantMobilityService
                 ],
                 'portable_users' => count($portableUsers),
             ];
+            $countryService = app(TenantCountryMobility::class);
+            $countryDb = $this->openPdo();
+            $country = $countryService->snapshot($countryDb, (string) $cluster->id);
+            if ($country !== null) {
+                $q = $countryDb->prepare('SELECT * FROM cluster WHERE id=?');
+                $q->execute([(string) $cluster->id]);
+                $countryRow = $q->fetch(\PDO::FETCH_ASSOC);
+                $q->closeCursor();
+                $country['route_paths'] = $countryService->routePaths($countryDb, $countryRow);
+                $manifest['serving_country'] = $country;
+            }
             file_put_contents($workDir.'/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
             $zipName = "pbx3tenant.{$shortuid}.{$epoch}.zip";
@@ -177,6 +188,19 @@ class TenantMobilityService
                 throw new \RuntimeException("Tenant already exists ({$conflict}). Use --replace to overwrite.");
             }
 
+            $countryService = app(TenantCountryMobility::class);
+            $mini = new \PDO('sqlite:'.$miniDb);
+            $mini->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+            $country = $countryService->fromExport($mini, $manifest);
+            $mini = null;
+            $countryCheck = null;
+            if ($country !== null) {
+                $countryCheck = $countryService->check($pdo, $country, $country['_tenant']);
+                if (! $countryCheck['ok']) {
+                    throw new \RuntimeException(implode(' ', $countryCheck['errors']));
+                }
+            }
+
             $pdo->beginTransaction();
             try {
                 if ($conflict !== null && ! empty($options['replace'])) {
@@ -190,6 +214,14 @@ class TenantMobilityService
                 $imported = $this->mergeMiniDatabase($pdo, $miniDb);
                 if (app(FleetPostureService::class)->isFleetNode()) {
                     $imported['route_fleet_normalized'] = $this->normalizeFleetRoutes($pdo);
+                }
+                if ($country !== null && $countryCheck !== null) {
+                    $countryService->finishImport(
+                        $pdo,
+                        $country,
+                        $countryCheck,
+                        isset($manifest['source_instance_id']) ? (string) $manifest['source_instance_id'] : null
+                    );
                 }
                 $pdo->commit();
             } catch (\Throwable $e) {
@@ -208,13 +240,22 @@ class TenantMobilityService
                 pbx3_update_fqdn_inline_optional();
             }
 
-            return [
+            $result = [
                 'tenant' => $tenant,
                 'imported_rows' => $imported,
                 'portable_users' => $portableImport,
                 'media' => $mediaResult,
                 'manifest' => $manifest,
             ];
+            if ($country !== null && $countryCheck !== null) {
+                $result['serving_country'] = [
+                    'country' => $country['country'],
+                    'outbound_transform' => $countryCheck['tenant_transform'],
+                    'warnings' => $countryCheck['warnings'],
+                ];
+            }
+
+            return $result;
         } finally {
             $this->removeTree($workDir);
         }
@@ -403,6 +444,7 @@ class TenantMobilityService
         $mini = new \PDO('sqlite:'.$miniDbPath);
         $mini->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
         $mini->exec($schema);
+        app(TenantCountryMobility::class)->ensureExportSchema($source, $mini);
 
         $attachPath = str_replace("'", "''", $miniDbPath);
         $source->exec("ATTACH DATABASE '{$attachPath}' AS tenant_export");

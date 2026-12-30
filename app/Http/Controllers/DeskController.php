@@ -66,9 +66,11 @@ class DeskController extends Controller
     {
         [, $ext] = $this->requireDesk();
 
+        $countryForwarding = \App\Services\Tenant\ForwardingDestination::tenant($ext->cluster) !== null;
+        $forwardRule = $countryForwarding ? 'regex:/^\+?[0-9 ()\-.]+$/D' : 'regex:/^\+?\d+$/';
         $validator = Validator::make($request->all(), [
-            'cfim' => ['sometimes', 'nullable', 'regex:/^\+?\d+$/'],
-            'cfbs' => ['sometimes', 'nullable', 'regex:/^\+?\d+$/'],
+            'cfim' => ['sometimes', 'nullable', $forwardRule],
+            'cfbs' => ['sometimes', 'nullable', $forwardRule],
             'ringdelay' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'dnd' => ['sometimes', 'boolean'],
             'cellphone' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -77,6 +79,19 @@ class DeskController extends Controller
         ]);
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
+        }
+
+        if ($countryForwarding) {
+            foreach (['cfim', 'cfbs'] as $family) {
+                $v = $request->input($family);
+                if (is_string($v) && $v !== '' && ! preg_match('/^\+?[0-9]+$/D', $v)) {
+                    $normalized = \App\Services\Tenant\ForwardingDestination::normalize($ext->cluster, $v);
+                    if (! preg_match('/^\+?[0-9]+$/D', (string) $normalized)) {
+                        return response()->json([$family => ['Enter a valid telephone number or extension.']], 422);
+                    }
+                    $request->merge([$family => $normalized]);
+                }
+            }
         }
 
         $dirtyDb = false;
@@ -93,6 +108,7 @@ class DeskController extends Controller
             $dirtyDb = true;
         }
         if ($dirtyDb) {
+            \App\Services\Tenant\ForwardingDestination::model($ext);
             $dirty = $ext->getDirty();
             if ($dirty !== []) {
                 $id = (string) $ext->id;
@@ -119,6 +135,7 @@ class DeskController extends Controller
                     if ($this->isDnd($ext, is_scalar($cfim) ? (string) $cfim : null)) {
                         $cfim = null;
                     }
+                    $cfim = \App\Services\Tenant\ForwardingDestination::runtime($ami, 'cfim', $key, $legacy, $ext->cluster, $cfim);
                     $this->astdbSet($ami, 'cfim', $key, $cfim);
                 } elseif ($request->exists('dnd')) {
                     $current = $this->astdbGet($ami, 'cfim', $key, $legacy);
@@ -127,7 +144,8 @@ class DeskController extends Controller
                     }
                 }
                 if ($request->exists('cfbs')) {
-                    $this->astdbSet($ami, 'cfbs', $key, $request->input('cfbs'));
+                    $cfbs = \App\Services\Tenant\ForwardingDestination::runtime($ami, 'cfbs', $key, $legacy, $ext->cluster, $request->input('cfbs'));
+                    $this->astdbSet($ami, 'cfbs', $key, $cfbs);
                 }
                 if ($request->exists('ringdelay')) {
                     $this->astdbSet($ami, 'ringdelay', $key, $request->input('ringdelay'));

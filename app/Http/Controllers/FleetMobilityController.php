@@ -124,6 +124,68 @@ class FleetMobilityController extends Controller
         return $tenants->save($request);
     }
 
+    /** Read-only tenant origin for the fleet catalog. */
+    public function tenantServingCountry(string $tenant): JsonResponse
+    {
+        $row = \Illuminate\Support\Facades\DB::table('cluster')->where('shortuid', $tenant)->first();
+        if ($row === null) {
+            return response()->json(['message' => "Tenant not found: {$tenant}"], 404);
+        }
+        $country = strtoupper(trim((string) ($row->serving_country ?? '')));
+        $instance = \Illuminate\Support\Facades\DB::table('globals')->where('pkey', 'global')->value('id');
+
+        $data = [
+            'shortuid' => (string) $row->shortuid,
+            'instance_id' => (string) ($instance ?? ''),
+            'serving_country' => $country !== '' ? $country : null,
+        ];
+        if ($country !== '' && request()->boolean('include_portability')) {
+            $service = app(\App\Services\Tenant\TenantCountryMobility::class);
+            $db = $service->open();
+            $snapshot = $service->snapshot($db, (string) $row->id);
+            if ($snapshot !== null) {
+                $snapshot['route_paths'] = $service->routePaths($db, (array) $row);
+                $data['country_history'] = array_values(array_map(
+                    fn (array $h) => [
+                        'action' => $h['action'],
+                        'from_country' => $h['from_country'],
+                        'to_country' => $h['to_country'],
+                        'created_at' => $h['created_at'],
+                    ],
+                    array_values(array_filter(
+                        $snapshot['history'] ?? [],
+                        fn (array $h) => in_array($h['action'], ['assign', 'change'], true)
+                    ))
+                ));
+                unset($snapshot['history']);
+                $data['portability'] = $snapshot;
+            }
+        }
+
+        return response()->json($data);
+    }
+
+    /** Read-only destination check for a tenant's serving country. */
+    public function countryPreflight(Request $request, \App\Services\Tenant\TenantCountryMobility $service): JsonResponse
+    {
+        $country = $request->input('portability');
+        if (! is_array($country)) {
+            return response()->json(['message' => 'portability is required'], 422);
+        }
+        $tenant = $request->input('tenant', []);
+        $tenant = is_array($tenant) ? [
+            'shortuid' => is_string($tenant['shortuid'] ?? null) ? $tenant['shortuid'] : '',
+            'pkey' => is_string($tenant['pkey'] ?? null) ? $tenant['pkey'] : '',
+        ] : null;
+        foreach (['outbound_transform', 'tenant_transform', 'country'] as $k) {
+            if (isset($country[$k]) && ! is_string($country[$k])) {
+                return response()->json(['message' => "Invalid {$k}"], 422);
+            }
+        }
+
+        return response()->json($service->check($service->open(), $country, $tenant));
+    }
+
     /**
      * T1 — per-table wipe blast-radius counts before Fleet Delete confirm (informational).
      */

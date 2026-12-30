@@ -9,6 +9,20 @@ namespace App\Services\Cdr;
  */
 final class CdrDestClassifier
 {
+    private bool $countryLoaded = false;
+
+    private ?array $country = null;
+
+    private function country(): ?array
+    {
+        if (! $this->countryLoaded) {
+            $this->country = app(\App\Services\Tenant\ServingCountry::class)->config();
+            $this->countryLoaded = true;
+        }
+
+        return $this->country;
+    }
+
     /**
      * @return 'internal'|'high_cost'|'international'|'domestic'|'empty'
      */
@@ -86,11 +100,19 @@ final class CdrDestClassifier
      */
     public function isInternational(string $dst): bool
     {
-        $home = preg_replace('/\D+/', '', (string) config('pbx3_cdr.home_country_code', '44')) ?: '44';
+        $country = $this->country();
+        $home = $country !== null
+            ? (string) $country['dial_code']
+            : (preg_replace('/\D+/', '', (string) config('pbx3_cdr.home_country_code', '44')) ?: '44');
         $digits = null;
 
         if (str_starts_with($dst, '+')) {
             $digits = preg_replace('/\D+/', '', substr($dst, 1)) ?? '';
+        } elseif ($country !== null) {
+            $idd = (string) $country['international_prefix'];
+            if ($idd !== '' && str_starts_with($dst, $idd)) {
+                $digits = preg_replace('/\D+/', '', substr($dst, strlen($idd))) ?? '';
+            }
         } elseif (str_starts_with($dst, '00')) {
             $digits = preg_replace('/\D+/', '', substr($dst, 2)) ?? '';
         } elseif (str_starts_with($dst, '011')) {

@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Trunk;
+use App\Services\CosTrunkWarnings;
 use App\Services\Fleet\FleetPostureService;
+use App\Services\IdentityPolicy;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -56,6 +58,31 @@ class TrunkController extends Controller
 			'technology' => 'in:SIP,IAX2|nullable',
 			'transform' => ['nullable', 'string', 'regex:/^(([^:\s]*):([^:\s]*)\s*)*$/'],
 			'inbound_transform' => ['nullable', 'string', 'regex:/^(([^:\s]*):([^:\s]*)\s*)*$/'],
+			'cos_map' => ['nullable', 'string', function ($attribute, $value, $fail) {
+				if (! Schema::hasColumn('trunks', 'cos_map')) {
+					$fail('Upgrade the PBX3 package before setting CoS mappings and service codes.');
+					return;
+				}
+				$error = CosTrunkWarnings::validationError((string) $value);
+				if ($error !== null) {
+					$fail($error);
+				}
+			}],
+			'send_pai' => ['nullable', 'in:YES,NO', function ($attribute, $value, $fail) {
+				if (! Schema::hasColumn('trunks', 'send_pai')) {
+					$fail('Upgrade the PBX3 package before setting P-Asserted-Identity.');
+				}
+			}],
+			'identity_policy' => ['nullable', 'string', 'max:1024', function ($attribute, $value, $fail) {
+				if (! Schema::hasColumn('trunks', 'identity_policy')) {
+					$fail('Upgrade the PBX3 package before setting caller identity overrides.');
+					return;
+				}
+				$error = IdentityPolicy::validationError($value === null ? null : (string) $value);
+				if ($error !== null) {
+					$fail($error);
+				}
+			}],
 			'transport' => 'in:udp,tcp,tls,wss',
 			'trunkname' => 'string|nullable',
 			'username' => 'string|nullable',
@@ -218,7 +245,8 @@ class TrunkController extends Controller
     		return Response::json(['Error' => $e->getMessage()],409);
     	}
 
-    	return $trunk;
+    	return $this->withCosWarning($trunk);
+
 	}
 
 
@@ -325,9 +353,28 @@ class TrunkController extends Controller
     		return Response::json(['Error' => $e->getMessage()],409);
     	}
 
-		return response()->json($trunk, 200);
+		return $this->withCosWarning($trunk);
 		
     } 
+
+    private function withCosWarning(Trunk $trunk)
+    {
+        try {
+            $warnings = app(CosTrunkWarnings::class);
+            $enabled = strtoupper((string) \Illuminate\Support\Facades\DB::table('globals')->where('pkey', 'global')->value('cosstart')) !== 'OFF';
+            $warning = $enabled ? $warnings->forTrunk($trunk->getAttributes()) : null;
+            if ($warning !== null) {
+                \Illuminate\Support\Facades\Log::warning($warning);
+                $data = $trunk->toArray();
+                $data['cos_warnings'] = [$warning];
+                return response()->json($data, 200);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Could not check trunk CoS warnings', ['error' => $e->getMessage()]);
+        }
+        return response()->json($trunk, 200);
+    }
+
 
 
 /**
@@ -383,6 +430,9 @@ class TrunkController extends Controller
 			'active',
 			// Solo DID normalize — fleet Egress already receives +E.164 from the SBC.
 			'inbound_transform',
+			// Fleet carrier identity is rendered by the SBC.
+			'send_pai',
+			'identity_policy',
 		];
 	}
 

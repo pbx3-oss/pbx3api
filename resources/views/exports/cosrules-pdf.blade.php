@@ -22,7 +22,7 @@
                 <th>Key</th>
                 <th>Tenant</th>
                 <th>Active</th>
-                <th>Prefixes</th>
+                <th>Blocked destinations</th>
                 <th>Default open</th>
                 <th>Override open</th>
                 <th>Default closed</th>
@@ -37,7 +37,7 @@
                 <td>{{ $c->pkey ?? '—' }}</td>
                 <td>{{ $c->tenant_pkey ?? $c->cluster ?? '—' }}</td>
                 <td>{{ $c->active ?? '—' }}</td>
-                <td>{{ $c->dialplan ?? '—' }}</td>
+                <td>{{ $c->blocked_destinations ?? $c->dialplan ?? '—' }}</td>
                 <td>{{ $c->defaultopen ?? '—' }}</td>
                 <td>{{ $c->orideopen ?? '—' }}</td>
                 <td>{{ $c->defaultclosed ?? '—' }}</td>

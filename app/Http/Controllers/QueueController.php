@@ -195,6 +195,7 @@ class QueueController extends Controller
                 if ($id === null || $id === '') {
                     return Response::json(['Error' => 'Queue id is missing'], 409);
                 }
+                \App\Services\Tenant\ForwardingDestination::model($queue);
                 $dirty = $queue->getDirty();
                 Queue::where('id', $id)->update($dirty);
                 $queue->syncOriginal();
